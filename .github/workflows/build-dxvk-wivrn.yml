@@ -1,12 +1,12 @@
-name: Build DXVK gaze-VRS + OpenXR bridge
+name: Build DXVK gaze-VRS + OpenXR bridge + manager
 
 on:
   workflow_dispatch:
     inputs:
       dxvk_ref:
-        description: 'DXVK base commit/tag (patch target)'
-        required: true
-        default: 'd30be2ba'
+        description: 'DXVK base commit/tag (patch target). Empty: DXVK_COMMIT from versions.env'
+        required: false
+        default: ''
         type: string
       dxvk_repo:
         description: 'DXVK repository URL'
@@ -26,6 +26,8 @@ jobs:
   dxvk:
     name: Build DXVK (Windows DLLs)
     runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.ref.outputs.dxvk }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,10 +38,22 @@ jobs:
             meson ninja-build glslang-tools \
             gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
 
-      - name: Clone DXVK
+      - name: Resolve DXVK revision
+        id: ref
+        env:
+          DXVK_REF: ${{ inputs.dxvk_ref }}
         run: |
-          git clone --recursive "${{ inputs.dxvk_repo || 'https://github.com/doitsujin/dxvk.git' }}" dxvk
-          git -C dxvk checkout --recurse-submodules "${{ inputs.dxvk_ref || 'd30be2ba' }}"
+          # The revision the patch is maintained against, unless one is given.
+          source versions.env
+          echo "dxvk=${DXVK_REF:-$DXVK_COMMIT}" >> "$GITHUB_OUTPUT"
+
+      - name: Clone DXVK
+        env:
+          DXVK_REPO: ${{ inputs.dxvk_repo || 'https://github.com/doitsujin/dxvk.git' }}
+          DXVK_REF: ${{ steps.ref.outputs.dxvk }}
+        run: |
+          git clone --recursive "$DXVK_REPO" dxvk
+          git -C dxvk checkout --recurse-submodules "$DXVK_REF"
 
       - name: Apply DXVK patch
         run: |
@@ -87,13 +101,41 @@ jobs:
           name: openxr-gaze-bridge-linux-x86_64
           path: dist/gaze/
 
+  manager:
+    name: Build and test DFR Manager
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: manager
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: manager/go.mod
+          cache-dependency-path: manager/go.sum
+      - name: Test
+        run: go test ./...
+      - name: Build
+        env:
+          # No cgo: the binary runs on any x86-64 Linux, whatever its libc.
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../dist/manager
+          go build -trimpath -ldflags "-s -w" -o ../dist/manager/dfr-manager .
+          cp README.md ../dist/manager/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfr-manager-linux-x86_64
+          path: dist/manager/
+
   release:
     name: Publish release
-    needs: [dxvk, gaze]
+    needs: [dxvk, gaze, manager]
     if: |
       always()
       && needs.dxvk.result == 'success'
       && needs.gaze.result == 'success'
+      && needs.manager.result == 'success'
       && (github.event_name == 'push' || inputs.release_tag != '')
     runs-on: ubuntu-latest
     permissions:
@@ -114,12 +156,20 @@ jobs:
           name: openxr-gaze-bridge-linux-x86_64
           path: release/openxr-gaze-bridge
 
+      - name: Download manager artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dfr-manager-linux-x86_64
+          path: release/dfr-manager
+
       - name: Package
         run: |
           cd release
           zip -r dxvk-gaze-vrs.zip dxvk-gaze-vrs
-          chmod +x openxr-gaze-bridge/openxr-gaze-bridge
+          # Artifacts do not keep the executable bit.
+          chmod +x openxr-gaze-bridge/openxr-gaze-bridge dfr-manager/dfr-manager
           zip -r openxr-gaze-bridge-linux-x86_64.zip openxr-gaze-bridge
+          zip -r dfr-manager-linux-x86_64.zip dfr-manager
           ls -la
 
       - name: Create GitHub Release
@@ -131,11 +181,13 @@ jobs:
           body: |
             Experimental gaze-driven VRS build.
 
-            - DXVK base: `${{ inputs.dxvk_ref || 'd30be2ba' }}`
+            - DXVK base: `${{ needs.dxvk.outputs.ref }}`
             - Gaze: native Linux OpenXR headless bridge (no WiVRn export patch required)
+            - DFR Manager: GUI to install the DLLs, run the bridge and change the settings while the game runs (AGPL-3.0-only)
 
             See README for install and VRChat launch configuration.
           files: |
             release/dxvk-gaze-vrs.zip
             release/openxr-gaze-bridge-linux-x86_64.zip
+            release/dfr-manager-linux-x86_64.zip
           fail_on_unmatched_files: false

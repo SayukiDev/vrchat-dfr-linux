@@ -66,6 +66,11 @@ runs, and adds a settings panel to the SteamVR dashboard.
 
     cd manager && go run .
 
+Releases also carry it prebuilt as `dfr-manager-linux-x86_64.zip`. It needs
+`pkexec` (polkit) only to change a Proton owned by root, and a tray
+(`libayatana-appindicator`) to keep running with its window closed. See
+[the manager's architecture](docs/manager.md) for how it fits in.
+
 ## Run VRChat
 
     DXVK_GAZE_VRS=1 DXVK_GAZE_FMT=97 DXVK_GAZE_FLIP_Y=1 DXVK_GAZE_FULL_AREA=45 DXVK_GAZE_MID_AREA=65 DXVK_GAZE_COARSE=auto
@@ -184,6 +189,7 @@ The original `build-wivrn.sh`, `apply-wivrn.sh` and
 not part of this build or the current data path.
 
 See [architecture](docs/architecture.md) for the protocol and failure behavior,
+[manager](docs/manager.md) for the GUI,
 and [the investigation](docs/eye-tracking-investigation.md) for the alternative
 OpenVR / existing-session route and its unresolved integration questions.
 
@@ -202,7 +208,7 @@ OpenVR / existing-session route and its unresolved integration questions.
           |
           v
     DXVK (via Wine path)
-          |
+          |      <-- live settings file <-- DFR Manager (window / SteamVR dashboard)
           v
     VK_KHR_fragment_shading_rate
           |
@@ -215,7 +221,7 @@ OpenVR / existing-session route and its unresolved integration questions.
   for historical reference only.
 - Everything here is experimental; `fmt=97` and `FLIP_Y=1` are just the
   values that worked for this test.
-- Revisions: DXVK `d30be2ba`, WiVRn `v26.9` / `bbc6e4c` (see
+- Revisions: DXVK `0cfe0898`, WiVRn `v26.9` / `bbc6e4c` (see
   `versions.env`). The DXVK patch records its parent blob hashes, so the
   DXVK ref must match exactly.
 

@@ -78,6 +78,12 @@ before its source mapping is closed during destruction. Unit tests cover map
 contents, source transforms, request replacement, try-lock contention,
 independent polling, invalidation/recovery, failure and worker shutdown.
 
+Canonical gaze behaviour ends at `DXVK_GAZE_COMMIT`. Two changes made in this
+repository come after it and are not in the canonical branch: the seam outline
+(`DXVK_GAZE_FRAME`) and the live settings file (`DXVK_GAZE_CONFIG`,
+`dxvk_gaze_config.h`). The patch is regenerated from `.work/dxvk` with
+`git add -N src/dxvk/dxvk_gaze_*` followed by `git diff`.
+
 The working DXVK build configuration was:
 
 ```text
@@ -85,3 +91,21 @@ The working DXVK build configuration was:
 ```
 
 The patch contains the parent blob hashes for the modified DXVK files.
+
+## DFR Manager
+
+`manager/` is a Go module of its own. Its dependencies are pinned in
+`manager/go.mod`:
+
+| Module | Use | License |
+|---|---|---|
+| `github.com/egoist/mygo` | Windows, tray, dialogs and the immediate-mode UI | see the module |
+| `github.com/harukizmoe/mayu` | Material Design 3 components and themes | see the module |
+| `github.com/SayukiDev/openvr-go` | OpenVR bindings (no cgo, through purego) | AGPL-3.0-only |
+| `github.com/ebitengine/purego` | Calls into `openvr_api` and GL without cgo | Apache-2.0 |
+
+`manager/pkg/openvr`, `manager/internal/gui/{widgets,controls,icons}.go` and
+`manager/internal/overlay/{corners,seed}.go` started from the author's shared
+MyGo/OpenVR templates; the dashboard overlay calls (`CreateDashboard`,
+`SetMouseInput`, `Visible`, `Buzz`) were added here. Because of openvr-go the
+manager binary is AGPL-3.0-only.
