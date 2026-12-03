@@ -1261,10 +1261,10 @@ index 00000000..a36af458
 +}
 diff --git a/src/dxvk/dxvk_gaze_vrs.cpp b/src/dxvk/dxvk_gaze_vrs.cpp
 new file mode 100644
-index 00000000..8a099244
+index 00000000..075b0fff
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_vrs.cpp
-@@ -0,0 +1,593 @@
+@@ -0,0 +1,605 @@
 +#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
@@ -1412,11 +1412,13 @@ index 00000000..8a099244
 +    if (fsrProps.minFragmentShadingRateAttachmentTexelSize.width && fsrProps.minFragmentShadingRateAttachmentTexelSize.height)
 +      m_texel = fsrProps.minFragmentShadingRateAttachmentTexelSize;
 +
-+    // Preserve the 8192-pixel coverage of 512 tiles at 16x16 texels on
-+    // devices with smaller attachment texels, without reducing the old capacity.
++    // Cover the largest render target Direct3D 11 allows, 16384 pixels a
++    // side: a headset at a high render scale has both eyes side by side in
++    // an image wider than 8192. That is 1024 tiles at 16x16 texels, one
++    // megabyte a layer.
 +    const uint32_t maxImageSize = m_device->properties().core.properties.limits.maxImageDimension2D;
-+    m_maxTiles.width = std::min(maxImageSize, std::max(512u, (8192u + m_texel.width - 1u) / m_texel.width));
-+    m_maxTiles.height = std::min(maxImageSize, std::max(512u, (8192u + m_texel.height - 1u) / m_texel.height));
++    m_maxTiles.width = std::min(maxImageSize, (MaxTargetSize + m_texel.width - 1u) / m_texel.width);
++    m_maxTiles.height = std::min(maxImageSize, (MaxTargetSize + m_texel.height - 1u) / m_texel.height);
 +
 +    auto findType = [&](uint32_t bits, VkMemoryPropertyFlags flags) -> int32_t
 +    {
@@ -1645,7 +1647,17 @@ index 00000000..8a099244
 +    const uint32_t tilesY = (extent.height + m_texel.height - 1u) / m_texel.height;
 +
 +    if (tilesX > m_maxTiles.width || tilesY > m_maxTiles.height)
++    {
++      // Said once: a pass that is silently skipped looks like broken VRS.
++      if (!m_loggedTooLarge)
++      {
++        m_loggedTooLarge = true;
++        Logger::warn(str::format("GazeVRS: render target ", extent.width, "x", extent.height,
++                                 " is larger than the shading rate map (", m_maxTiles.width * m_texel.width,
++                                 "x", m_maxTiles.height * m_texel.height, "); rendering it at full rate"));
++      }
 +      return false;
++    }
 +
 +    const uint32_t usedLayers = sbs ? 1u : MaxLayers;
 +    const float eyeW = sbs ? float(extent.width) * 0.5f : float(extent.width);
@@ -1860,10 +1872,10 @@ index 00000000..8a099244
 +}
 diff --git a/src/dxvk/dxvk_gaze_vrs.h b/src/dxvk/dxvk_gaze_vrs.h
 new file mode 100644
-index 00000000..9ac16719
+index 00000000..3a596100
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_vrs.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,108 @@
 +#pragma once
 +
 +#include "dxvk_gaze_buffer.h"
@@ -1935,12 +1947,14 @@ index 00000000..9ac16719
 +    struct Worker;
 +    std::unique_ptr<Worker> m_mapWorker;
 +    std::unique_ptr<GazeMap> m_cpuMap;
-+    bool m_loggedWorkerFailure = false;
++    bool m_loggedWorkerFailure = false, m_loggedTooLarge = false;
 +    // Revision of the worker's live settings last copied into the fields below.
 +    uint32_t m_settingsRev = 0u;
 +
 +    VkExtent2D m_texel = {16u, 16u};
-+    VkExtent2D m_maxTiles = {512u, 512u};
++    // The largest render target side covered by the shading rate map.
++    static constexpr uint32_t MaxTargetSize = 16384u;
++    VkExtent2D m_maxTiles = {1024u, 1024u};
 +
 +    // Configuration. Fields set by applySettings() follow the live config.
 +    float m_r1 = 0.20f;
