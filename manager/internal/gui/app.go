@@ -130,6 +130,7 @@ type App struct {
 
 	// Sliders work in the units they show.
 	fullArea, midArea, frame, dotRadius, gainY float64
+	idleDelay                                  float64
 	fixation                                   float64
 	themeIdx                                   int
 	// panelWidth is the dashboard panel's width shown, in meters.
@@ -197,6 +198,7 @@ func (a *App) loadDFR() {
 	d := a.opt.DFR
 	a.lastDFR = d
 	a.fullArea, a.midArea, a.gainY = d.FullArea, d.MidArea, d.GainY
+	a.idleDelay = d.IdleDelay
 	a.dotRadius = float64(d.DotRadius)
 	a.frameOn = d.Frame > 0
 	if a.frameOn {

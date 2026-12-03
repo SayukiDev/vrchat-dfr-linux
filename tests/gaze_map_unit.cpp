@@ -193,6 +193,20 @@ int main()
         checkPixels(r);
         checkFrame(r);
       }
+  for (uint32_t layers : {1u,2u})
+  {
+    // The idle map: with both areas at zero every tile has the outer rate,
+    // wherever the center is, and there is no seam to outline.
+    auto r=request(); r.shape={1280u,720u,layers,97u,1u}; r.coarse=10u; r.frame=3u;
+    r.fullArea=r.midArea=0.0f; r.fx=r.fy={0.5f,0.5f};
+    GazeMap map; generateGazeMap(r,map);
+    const uint32_t tilesX=(1280u+r.texel[0]-1u)/r.texel[0], tilesY=(720u+r.texel[1]-1u)/r.texel[1];
+    const uint32_t stride=(tilesX*tilesY+3u)&~3u;
+    for (uint32_t l=0u;l<layers;l++)
+      for (uint32_t i=0u;i<tilesX*tilesY;i++)
+        assert(map.data[size_t(l)*stride+i]==10u);
+    assert(map.valid && map.frame.empty());
+  }
   {
     // Both seams of a realistic eye target are outlined, in both layouts.
     for (uint32_t layers : {1u,2u})
