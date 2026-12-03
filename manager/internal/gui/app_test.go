@@ -139,6 +139,30 @@ func TestPages(t *testing.T) {
 		}
 		snapshot(t, tt, p.file)
 	}
+
+	// Gaze from SteamVR: the bridge is stopped and its settings go away.
+	stopped := false
+	a.StopBridge = func() { stopped = true }
+	click(t, tt, "視線ブリッジ")
+	click(t, tt, "SteamVR")
+	if a.opt.GazeSource != options.SourceSteamVR || !stopped {
+		t.Fatalf("source = %q, bridge stopped = %v", a.opt.GazeSource, stopped)
+	}
+	if tt.HasText("ブリッジの場所") || !tt.HasText("SteamVR から視線が届いていません") {
+		t.Fatalf("steamvr source: %v", tt.Texts())
+	}
+	a.st.Update(func(s *state.Snapshot) { s.Direct = state.DirectTracking })
+	tt.Frame()
+	if !tt.HasText("視線が届いています") {
+		t.Fatalf("steamvr tracking: %v", tt.Texts())
+	}
+	snapshot(t, tt, "bridge-steamvr")
+	a.st.Update(func(s *state.Snapshot) { s.Direct, s.DirectErr = state.DirectError, "locked" })
+	tt.Frame()
+	if !tt.HasText("視線ファイルに書き込めません") {
+		t.Fatalf("steamvr error: %v", tt.Texts())
+	}
+
 	if !strings.Contains(a.launchOptions(), "DXVK_GAZE_CONFIG=") {
 		t.Fatalf("launch options lack the config path: %s", a.launchOptions())
 	}

@@ -337,6 +337,18 @@ func (o *Overlay) PollEvent() (Event, bool) {
 	return decode(&ev), true
 }
 
+// FoveationCenter is where each eye looks in its image, in normalized device
+// coordinates (-1 to 1), as SteamVR has it from the headset's eye tracking.
+// It is not ok where there is none: no eye tracking, the sharing of it
+// turned off, or a runtime that does not answer.
+func (s *Session) FoveationCenter() (left, right [2]float32, ok bool) {
+	var l, r vr.HmdVector2
+	if !s.sys.GetEyeTrackedFoveationCenter(&l, &r) {
+		return left, right, false
+	}
+	return l.V, r.V, true
+}
+
 // PollEvent returns the next system event, if there is one.
 func (s *Session) PollEvent() (Event, bool) {
 	var ev vr.VREvent

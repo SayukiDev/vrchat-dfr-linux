@@ -30,6 +30,21 @@ const (
 	GazeTracking
 )
 
+// DirectStatus is how reading gaze from SteamVR itself goes.
+type DirectStatus int
+
+const (
+	// DirectOff: not asked for, or no session with SteamVR.
+	DirectOff DirectStatus = iota
+	// DirectNoData: SteamVR has no gaze to give (no eye tracking, or its
+	// sharing is off).
+	DirectNoData
+	// DirectTracking: gaze is read and written.
+	DirectTracking
+	// DirectError: the gaze file cannot be written.
+	DirectError
+)
+
 // Snapshot is the whole runtime state at one moment.
 type Snapshot struct {
 	VR    VRStatus
@@ -43,6 +58,11 @@ type Snapshot struct {
 	// last ended.
 	Bridge    bool
 	BridgeErr string
+
+	// Direct is how reading gaze from SteamVR goes, and DirectErr why the
+	// gaze file could not be written.
+	Direct    DirectStatus
+	DirectErr string
 
 	// ConfigErr is why the live settings file could not be written.
 	ConfigErr string

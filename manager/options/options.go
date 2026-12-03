@@ -27,10 +27,20 @@ type Appearance struct {
 type Overlay struct {
 	// Enabled connects to SteamVR and adds the panel to its dashboard.
 	Enabled bool `json:"enabled"`
+	// Width is how wide the panel is in the dashboard, in meters.
+	Width float64 `json:"width"`
 }
 
+// The panel's width in the dashboard, in meters. Left alone, SteamVR makes
+// an overlay one meter wide, which is small at the dashboard's distance.
+const (
+	OverlayWidthMin     = 1.0
+	OverlayWidthMax     = 5.0
+	OverlayWidthDefault = 2.5
+)
+
 func NewOverlay() Overlay {
-	return Overlay{Enabled: true}
+	return Overlay{Enabled: true, Width: OverlayWidthDefault}
 }
 
 // Bridge is how openxr-gaze-bridge is run.
@@ -45,6 +55,14 @@ type Bridge struct {
 	Distance float64 `json:"distance"`
 }
 
+// Where gaze comes from.
+const (
+	// SourceBridge: openxr-gaze-bridge reads it from the OpenXR runtime.
+	SourceBridge = "bridge"
+	// SourceSteamVR: the manager reads it from SteamVR over OpenVR.
+	SourceSteamVR = "steamvr"
+)
+
 type Config struct {
 	Appearance Appearance `json:"appearance"`
 	// DLLSource is the folder or .zip holding the patched d3d11.dll and
@@ -52,8 +70,10 @@ type Config struct {
 	DLLSource string `json:"dll_source"`
 	// ConfigPath is the live settings file and GazePath the shared gaze
 	// file, as the host sees them.
-	ConfigPath string             `json:"config_path"`
-	GazePath   string             `json:"gaze_path"`
+	ConfigPath string `json:"config_path"`
+	GazePath   string `json:"gaze_path"`
+	// GazeSource is which program writes the gaze file.
+	GazeSource string             `json:"gaze_source"`
 	Bridge     Bridge             `json:"bridge"`
 	DFR        dfrconfig.Settings `json:"dfr"`
 	Overlay    Overlay            `json:"overlay"`
@@ -75,6 +95,7 @@ func NewOptions(path string) *Options {
 			Appearance: Appearance{DynamicColor: true, Theme: ThemeDark},
 			ConfigPath: dfrconfig.DefaultPath,
 			GazePath:   gazeshm.DefaultPath,
+			GazeSource: SourceBridge,
 			Bridge:     Bridge{Verbose: true},
 			DFR:        dfrconfig.New(),
 			Overlay:    NewOverlay(),
@@ -102,6 +123,13 @@ func (o *Options) Load() error {
 	}
 	if o.GazePath == "" {
 		o.GazePath = gazeshm.DefaultPath
+	}
+	// Settings from before the width could be set have none.
+	if o.Overlay.Width < OverlayWidthMin || o.Overlay.Width > OverlayWidthMax {
+		o.Overlay.Width = OverlayWidthDefault
+	}
+	if o.GazeSource != SourceSteamVR {
+		o.GazeSource = SourceBridge
 	}
 	return nil
 }

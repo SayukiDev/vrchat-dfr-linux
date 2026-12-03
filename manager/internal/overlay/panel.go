@@ -19,7 +19,7 @@ import (
 const (
 	Width  = 800
 	Height = 450
-	Scale  = 1.5
+	Scale  = 2
 
 	cardRadius = 28
 	keyHeight  = 66
