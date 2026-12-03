@@ -17,7 +17,7 @@ index 38891eb0..8365daa1 100644
              float                   depthBiasConstantFactor,
              float                   depthBiasClamp,
 diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
-index 66b2c539..a58b7623 100644
+index 66b2c539..e229f73b 100644
 --- a/src/dxvk/dxvk_context.cpp
 +++ b/src/dxvk/dxvk_context.cpp
 @@ -7,6 +7,7 @@
@@ -81,12 +81,54 @@ index 66b2c539..a58b7623 100644
        m_cmd->cmdBeginRendering(DxvkCmdBuffer::ExecBuffer, &renderingInfo);
      }
  
-@@ -6614,6 +6659,38 @@ namespace dxvk {
+@@ -6614,6 +6659,80 @@ namespace dxvk {
        m_cmd->cmdExecuteCommands(1, &cmdBuffer);
      }
  
 +    if (g_gazeDot.passActive) {
 +      g_gazeDot.passActive = false;
++
++      // Seam outline first, so the gaze dots stay on top of it.
++      // Green borders the full-rate area, orange the coarsest one.
++      static const float frameColors[2][3] = {
++        { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.5f, 0.0f } };
++      std::array<VkClearRect, 256> frameRects;
++
++      for (uint32_t zone = 0u; zone < 2u && g_gazeDot.frame; zone++) {
++        VkClearAttachment frameClear = { };
++        frameClear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++        frameClear.colorAttachment = 0u;
++        frameClear.clearValue.color.float32[0] = frameColors[zone][0];
++        frameClear.clearValue.color.float32[1] = frameColors[zone][1];
++        frameClear.clearValue.color.float32[2] = frameColors[zone][2];
++        frameClear.clearValue.color.float32[3] = 1.0f;
++
++        uint32_t n = 0u;
++
++        for (uint32_t i = 0u; i <= g_gazeDot.frameCount; i++) {
++          if (n == frameRects.size() || (n && i == g_gazeDot.frameCount)) {
++            m_cmd->cmdClearAttachments(DxvkCmdBuffer::ExecBuffer, 1, &frameClear, n, frameRects.data());
++            n = 0u;
++          }
++
++          if (i == g_gazeDot.frameCount)
++            break;
++
++          const auto& f = g_gazeDot.frame[i];
++
++          if (f.zone != zone)
++            continue;
++
++          auto& r = frameRects[n++];
++          r.rect.offset = { f.x, f.y };
++          r.rect.extent = { uint32_t(f.w), uint32_t(f.h) };
++          r.baseArrayLayer = f.layer;
++          r.layerCount = 1u;
++        }
++      }
++
++      g_gazeDot.frame = nullptr;
++      g_gazeDot.frameCount = 0u;
 +
 +      for (uint32_t i = 0u; i < g_gazeDot.count && i < 16u; i++) {
 +        const auto& d = g_gazeDot.dots[i];
@@ -258,12 +300,116 @@ index 00000000..f5407168
 +    }
 +  };
 +}
+diff --git a/src/dxvk/dxvk_gaze_config.h b/src/dxvk/dxvk_gaze_config.h
+new file mode 100644
+index 00000000..fd5ebfc0
+--- /dev/null
++++ b/src/dxvk/dxvk_gaze_config.h
+@@ -0,0 +1,98 @@
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++#include <string>
++
++namespace dxvk
++{
++  // Settings that can change while rendering. Environment variables supply
++  // the defaults; the live config file overrides them with the same names.
++  struct GazeSettings
++  {
++    // Used by the render thread to describe the requested map and overlay.
++    float r1 = 0.20f, r2 = 0.40f;
++    float fullArea = -1.0f, midArea = -1.0f;
++    uint32_t coarse = 5u; // raw rate code of the outer zone, 5 = 2x2, 10 = 4x4
++    bool autoCoarse = false;
++    uint32_t frame = 0u; // seam outline thickness in pixels, 0 = off
++    bool dot = false;
++    int32_t dotRadius = 24;
++    // Used by the map worker to transform gaze. Forced flips: -1 = unset.
++    bool flipY = false, swapEyes = false;
++    float gainY = 1.0f;
++    int forceFlipX[2] = {-1, -1}, forceFlipY[2] = {-1, -1};
++  };
++
++  // Applies one variable. Returns false for names that are not live settings;
++  // an empty value leaves the setting untouched, like an unset variable.
++  inline bool applyGazeSetting(GazeSettings &s, const std::string &key, const std::string &value)
++  {
++    static const char prefix[] = "DXVK_GAZE_";
++    if (key.compare(0u, sizeof(prefix) - 1u, prefix))
++      return false;
++    const std::string name = key.substr(sizeof(prefix) - 1u);
++    const float number = float(std::atof(value.c_str()));
++    const bool on = value == "1";
++    const bool set = !value.empty();
++    auto assign = [set](auto &target, auto v) { if (set) target = v; return true; };
++    if (name == "R1") return assign(s.r1, number);
++    if (name == "R2") return assign(s.r2, number);
++    if (name == "FULL_AREA") return assign(s.fullArea, number);
++    if (name == "MID_AREA") return assign(s.midArea, number);
++    if (name == "COARSE" || name == "MAXRATE")
++    {
++      if (set)
++      {
++        s.autoCoarse = value == "auto";
++        if (!s.autoCoarse) s.coarse = uint32_t(number);
++      }
++      return true;
++    }
++    // 1 selects the default thickness, larger values are pixels.
++    if (name == "FRAME")
++      return assign(s.frame, number < 1.0f ? 0u : number > 1.0f ? (number < 64.0f ? uint32_t(number) : 64u) : 3u);
++    if (name == "DOT") return assign(s.dot, on);
++    if (name == "DOT_RADIUS") return assign(s.dotRadius, int32_t(number));
++    if (name == "FLIP_Y") return assign(s.flipY, on);
++    if (name == "SWAP_EYES") return assign(s.swapEyes, on);
++    if (name == "GAIN_Y") return assign(s.gainY, number);
++    if (name == "FLIPX_L") return assign(s.forceFlipX[0], int(on));
++    if (name == "FLIPX_R") return assign(s.forceFlipX[1], int(on));
++    if (name == "FLIPY_L") return assign(s.forceFlipY[0], int(on));
++    if (name == "FLIPY_R") return assign(s.forceFlipY[1], int(on));
++    return false;
++  }
++
++  // Names accepted by applyGazeSetting, in the order the environment is read.
++  // MAXRATE is the older name of COARSE and therefore comes first.
++  inline constexpr const char *GazeSettingNames[] = {
++      "DXVK_GAZE_R1", "DXVK_GAZE_R2", "DXVK_GAZE_FULL_AREA", "DXVK_GAZE_MID_AREA",
++      "DXVK_GAZE_MAXRATE", "DXVK_GAZE_COARSE", "DXVK_GAZE_FRAME", "DXVK_GAZE_DOT",
++      "DXVK_GAZE_DOT_RADIUS", "DXVK_GAZE_FLIP_Y", "DXVK_GAZE_SWAP_EYES", "DXVK_GAZE_GAIN_Y",
++      "DXVK_GAZE_FLIPX_L", "DXVK_GAZE_FLIPX_R", "DXVK_GAZE_FLIPY_L", "DXVK_GAZE_FLIPY_R"};
++
++  // Parses KEY=VALUE lines. '#' starts a comment line, "export " and blanks
++  // around names and values are ignored, as are variables that are not live.
++  inline void parseGazeSettings(GazeSettings &s, const std::string &text)
++  {
++    auto trim = [](std::string v) {
++      const char *blank = " \t\r";
++      const size_t first = v.find_first_not_of(blank);
++      if (first == std::string::npos) return std::string();
++      return v.substr(first, v.find_last_not_of(blank) - first + 1u);
++    };
++    for (size_t pos = 0u; pos < text.size();)
++    {
++      size_t end = text.find('\n', pos);
++      if (end == std::string::npos) end = text.size();
++      std::string line = trim(text.substr(pos, end - pos));
++      pos = end + 1u;
++      if (!line.compare(0u, 7u, "export ")) line = trim(line.substr(7u));
++      const size_t eq = line.find('=');
++      if (line.empty() || line[0] == '#' || eq == std::string::npos)
++        continue;
++      applyGazeSetting(s, trim(line.substr(0u, eq)), trim(line.substr(eq + 1u)));
++    }
++  }
++}
 diff --git a/src/dxvk/dxvk_gaze_dot.h b/src/dxvk/dxvk_gaze_dot.h
 new file mode 100644
-index 00000000..71ccea17
+index 00000000..1396eccf
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_dot.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,44 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -275,6 +421,14 @@ index 00000000..71ccea17
 +  {
 +    int32_t x = 0, y = 0, r = 24; // center and half-size, framebuffer pixels
 +    float rgb[3] = {1.0f, 0.0f, 1.0f};
++  };
++
++  // One line segment of the shading-rate seam outline, framebuffer pixels.
++  // zone 0 borders the full-rate area, zone 1 separates the two coarse rates.
++  struct GazeFrameRect
++  {
++    int32_t x = 0, y = 0, w = 0, h = 0;
++    uint32_t layer = 0u, zone = 0u;
 +  };
 +
 +  // Debug overlay drawn at the end of eye passes with vkCmdClearAttachments.
@@ -290,6 +444,11 @@ index 00000000..71ccea17
 +
 +    uint32_t count = 0;
 +    GazeDotRect dots[16];
++
++    // Seam outline of the displayed attachment. Owned by its GPU slot and
++    // only valid until the end of the pass that set passActive.
++    const GazeFrameRect *frame = nullptr;
++    uint32_t frameCount = 0;
 +  };
 +
 +  inline GazeDotState g_gazeDot;
@@ -298,10 +457,10 @@ index 00000000..71ccea17
 \ No newline at end of file
 diff --git a/src/dxvk/dxvk_gaze_map.h b/src/dxvk/dxvk_gaze_map.h
 new file mode 100644
-index 00000000..92d164de
+index 00000000..85391d72
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_map.h
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,262 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -317,6 +476,8 @@ index 00000000..92d164de
 +#include <thread>
 +#include <vector>
 +
++#include "dxvk_gaze_dot.h"
++
 +namespace dxvk
 +{
 +  struct GazeMapRequest
@@ -327,6 +488,10 @@ index 00000000..92d164de
 +    std::array<float, 2> fx = {}, fy = {};
 +    std::array<int32_t, 4> center = {}, dotCenter = {};
 +    uint32_t flags = 0u, coarse = 5u;
++    // Debug seam outline thickness in pixels; 0 disables outline generation.
++    uint32_t frame = 0u;
++    // Revision of the live settings this request was built from.
++    uint32_t config = 0u;
 +    float r1 = 0.20f, r2 = 0.40f;
 +    float fullArea = -1.0f, midArea = -1.0f;
 +
@@ -335,7 +500,7 @@ index 00000000..92d164de
 +      // Preserve the existing tile-granularity gaze update cache.
 +      return shape == other.shape && texel == other.texel
 +          && center == other.center && flags == other.flags && coarse == other.coarse
-+          && r1 == other.r1 && r2 == other.r2
++          && frame == other.frame && config == other.config && r1 == other.r1 && r2 == other.r2
 +          && fullArea == other.fullArea && midArea == other.midArea;
 +    }
 +  };
@@ -345,7 +510,70 @@ index 00000000..92d164de
 +    GazeMapRequest request;
 +    bool valid = true;
 +    std::vector<uint8_t> data;
++    std::vector<GazeFrameRect> frame;
 +  };
++
++  // Outline every edge between tiles of different shading rate, so the frame
++  // shows the areas of the generated map rather than the requested radii.
++  // The side-by-side eye boundary is a layout edge, not a seam, and is skipped.
++  inline void generateGazeFrame(const GazeMap &map, std::vector<GazeFrameRect> &frame)
++  {
++    frame.clear();
++    const GazeMapRequest &request = map.request;
++    if (!request.frame)
++      return;
++    const int32_t width = int32_t(request.shape[0]), height = int32_t(request.shape[1]);
++    const uint32_t layers = request.shape[2];
++    const uint32_t tw = request.texel[0], th = request.texel[1];
++    const uint32_t tilesX = (request.shape[0] + tw - 1u) / tw;
++    const uint32_t tilesY = (request.shape[1] + th - 1u) / th;
++    const uint32_t layerStride = (tilesX * tilesY + 3u) & ~3u;
++    const float eyeW = layers == 1u ? float(width) * 0.5f : float(width);
++    const int32_t before = int32_t(request.frame / 2u), after = int32_t(request.frame) - before;
++    auto eye = [&](uint32_t tx) { return (float(tx) + 0.5f) * float(tw) < eyeW ? 0u : 1u; };
++    auto add = [&](uint32_t layer, uint32_t zone, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
++      x0 = std::max(x0, 0); y0 = std::max(y0, 0);
++      x1 = std::min(x1, width); y1 = std::min(y1, height);
++      if (x1 > x0 && y1 > y0)
++        frame.push_back({x0, y0, x1 - x0, y1 - y0, layer, zone});
++    };
++    for (uint32_t l = 0u; l < layers; l++)
++    {
++      const uint8_t *tiles = map.data.data() + size_t(l) * layerStride;
++      // 0 = no seam, otherwise zone + 1.
++      auto seam = [&](uint32_t a, uint32_t b) {
++        return tiles[a] == tiles[b] ? 0u : (tiles[a] && tiles[b] ? 2u : 1u);
++      };
++      for (uint32_t ty = 0u; ty < tilesY; ty++)
++      {
++        const int32_t top = int32_t(ty * th), bottom = int32_t((ty + 1u) * th);
++        // Vertical edges to the right-hand neighbour.
++        for (uint32_t tx = 0u; tx + 1u < tilesX; tx++)
++        {
++          const uint32_t s = seam(ty * tilesX + tx, ty * tilesX + tx + 1u);
++          if (!s || eye(tx) != eye(tx + 1u))
++            continue;
++          const int32_t x = int32_t((tx + 1u) * tw);
++          add(l, s - 1u, x - before, top - before, x + after, bottom + after);
++        }
++        if (ty + 1u == tilesY)
++          break;
++        // Horizontal edges to the row below, merged into runs.
++        for (uint32_t tx = 0u; tx < tilesX;)
++        {
++          const uint32_t s = seam(ty * tilesX + tx, (ty + 1u) * tilesX + tx);
++          uint32_t end = tx + 1u;
++          while (s && end < tilesX && eye(end) == eye(tx)
++              && seam(ty * tilesX + end, (ty + 1u) * tilesX + end) == s)
++            end++;
++          if (s)
++            add(l, s - 1u, int32_t(tx * tw) - before, bottom - before,
++                int32_t(end * tw) + after, bottom + after);
++          tx = end;
++        }
++      }
++    }
++  }
 +
 +  inline void generateGazeMap(const GazeMapRequest &request, GazeMap &result)
 +  {
@@ -388,6 +616,7 @@ index 00000000..92d164de
 +      std::fill(result.data.begin() + size_t(l) * layerStride + tilesX * tilesY,
 +          result.data.begin() + size_t(l + 1u) * layerStride, 0u);
 +    }
++    generateGazeFrame(result, result.frame);
 +  }
 +
 +  struct GazeMapGenerator
@@ -578,15 +807,16 @@ index 00000000..5154df19
 +} // namespace gaze_bridge
 diff --git a/src/dxvk/dxvk_gaze_source.cpp b/src/dxvk/dxvk_gaze_source.cpp
 new file mode 100644
-index 00000000..9a2806ae
+index 00000000..e9d6ca7f
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_source.cpp
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,307 @@
 +#include "dxvk_gaze_source.h"
 +#include "../util/log/log.h"
 +#include "../util/util_env.h"
 +#include "../util/util_string.h"
 +#include <cstdlib>
++#include <fstream>
 +
 +#ifdef _WIN32
 +#include "../util/util_win32_compat.h"
@@ -600,31 +830,59 @@ index 00000000..9a2806ae
 +    return v.empty() ? fallback : float(std::atof(v.c_str()));
 +  }
 +
-+  // -1 = unset, 0 / 1 = forced
-+  static int getEnvTri(const char *name)
++  GazeSettings loadGazeSettingsEnv()
 +  {
-+    std::string v = env::getEnvVar(name);
-+    if (v.empty())
-+      return -1;
-+    return v == "1" ? 1 : 0;
++    GazeSettings settings;
++    for (const char *name : GazeSettingNames)
++      applyGazeSetting(settings, name, env::getEnvVar(name));
++    return settings;
 +  }
 +
-+  DxvkGazeSource::DxvkGazeSource()
++  DxvkGazeSource::DxvkGazeSource(SettingsSink sink)
++  : m_envSettings(loadGazeSettingsEnv()), m_settings(m_envSettings), m_sink(std::move(sink))
 +  {
 +    m_debug = env::getEnvVar("DXVK_GAZE_DEBUG") == "1";
-+    m_flipY = env::getEnvVar("DXVK_GAZE_FLIP_Y") == "1";
-+    m_swapEyes = env::getEnvVar("DXVK_GAZE_SWAP_EYES") == "1";
-+    m_gainY = getEnvFloat("DXVK_GAZE_GAIN_Y", 1.0f);
 +    m_path = env::getEnvVar("DXVK_GAZE_FILE");
 +    if (m_path.empty()) m_path = "Z:\\dev\\shm\\vrchat_dfr_gaze";
++    m_configPath = env::getEnvVar("DXVK_GAZE_CONFIG");
++    if (m_configPath.empty()) m_configPath = "Z:\\dev\\shm\\vrchat_dfr_config";
 +    std::string fake = env::getEnvVar("DXVK_GAZE_FAKE");
 +    m_fake = fake == "x" ? 1 : fake == "y" ? 2 : fake == "circle" ? 3
 +        : fake == "fixed" ? 4 : fake == "grid" ? 5 : 0;
 +    m_fixedY = getEnvFloat("DXVK_GAZE_FIXED_Y", 0.25f);
-+    m_forceFlipX[0] = getEnvTri("DXVK_GAZE_FLIPX_L");
-+    m_forceFlipX[1] = getEnvTri("DXVK_GAZE_FLIPX_R");
-+    m_forceFlipY[0] = getEnvTri("DXVK_GAZE_FLIPY_L");
-+    m_forceFlipY[1] = getEnvTri("DXVK_GAZE_FLIPY_R");
++  }
++
++  // Re-read the live config file twice a second. A missing or removed file
++  // restores the environment defaults; unchanged contents do nothing.
++  void DxvkGazeSource::pollConfig(std::chrono::steady_clock::time_point now)
++  {
++    if (now < m_nextConfig)
++      return;
++    m_nextConfig = now + std::chrono::milliseconds(500);
++
++    std::string text;
++    std::ifstream stream(str::topath(m_configPath.c_str()).c_str(), std::ios::binary);
++    const bool loaded = stream.is_open();
++    if (loaded)
++    {
++      // Live settings are a handful of short lines; ignore anything larger.
++      char buffer[16384];
++      stream.read(buffer, sizeof(buffer));
++      text.assign(buffer, size_t(stream.gcount()));
++    }
++    if (loaded == m_configLoaded && text == m_configText)
++      return;
++    m_configLoaded = loaded;
++    m_configText = std::move(text);
++
++    m_settings = m_envSettings;
++    parseGazeSettings(m_settings, m_configText);
++    if (m_sink) m_sink(m_settings);
++    Logger::info(str::format("GazeVRS: live config ", loaded ? "loaded from " : "removed, environment restored: ",
++                             m_configPath, ", r1=", m_settings.r1, " r2=", m_settings.r2,
++                             ", full_area=", m_settings.fullArea, ", mid_area=", m_settings.midArea,
++                             ", coarse=", m_settings.autoCoarse ? std::string("auto") : std::to_string(m_settings.coarse),
++                             ", frame=", m_settings.frame, ", dot=", m_settings.dot ? 1 : 0));
 +  }
 +
 +  DxvkGazeSource::~DxvkGazeSource()
@@ -726,6 +984,7 @@ index 00000000..9a2806ae
 +  bool DxvkGazeSource::generate(const GazeMapRequest &pass, GazeMap &result)
 +  {
 +    const auto now = std::chrono::steady_clock::now();
++    pollConfig(now);
 +    const uint32_t width = pass.shape[0], height = pass.shape[1];
 +    const uint32_t texelWidth = pass.texel[0], texelHeight = pass.texel[1];
 +    const bool sbs = pass.shape[2] == 1u;
@@ -783,13 +1042,13 @@ index 00000000..9a2806ae
 +      m_winMaxX[e] = std::max(m_winMaxX[e], g.cx[e]);
 +    }
 +
-+    if (m_gainY != 1.0f)
++    if (m_settings.gainY != 1.0f)
 +    {
 +      for (uint32_t e = 0; e < 2u; e++)
-+        g.cy[e] = std::clamp(0.5f + (g.cy[e] - 0.5f) * m_gainY, 0.0f, 1.0f);
++        g.cy[e] = std::clamp(0.5f + (g.cy[e] - 0.5f) * m_settings.gainY, 0.0f, 1.0f);
 +    }
 +
-+    if (m_swapEyes)
++    if (m_settings.swapEyes)
 +    {
 +      std::swap(g.cx[0], g.cx[1]);
 +      std::swap(g.cy[0], g.cy[1]);
@@ -804,10 +1063,10 @@ index 00000000..9a2806ae
 +
 +    for (uint32_t e = 0; e < 2u; e++)
 +    {
-+      bool flipX = m_forceFlipX[e] >= 0 ? m_forceFlipX[e] != 0 : g.flipX[e] != 0;
-+      bool flipY = m_forceFlipY[e] >= 0 ? m_forceFlipY[e] != 0 : g.flipY[e] != 0;
++      bool flipX = m_settings.forceFlipX[e] >= 0 ? m_settings.forceFlipX[e] != 0 : g.flipX[e] != 0;
++      bool flipY = m_settings.forceFlipY[e] >= 0 ? m_settings.forceFlipY[e] != 0 : g.flipY[e] != 0;
 +
-+      if (m_flipY)
++      if (m_settings.flipY)
 +        flipY = !flipY;
 +
 +      fx[e] = flipX ? 1.0f - g.cx[e] : g.cx[e];
@@ -837,7 +1096,7 @@ index 00000000..9a2806ae
 +                               " tiles ", tilesX, "x", tilesY));
 +      Logger::info(str::format("GazeVRS: raw range last 1s: cx L[", m_winMinX[0], ",", m_winMaxX[0],
 +                               "] R[", m_winMinX[1], ",", m_winMaxX[1], "]  cy L[", m_winMin[0], ",", m_winMax[0],
-+                               "] R[", m_winMin[1], ",", m_winMax[1], "]  gainY=", m_gainY));
++                               "] R[", m_winMin[1], ",", m_winMax[1], "]  gainY=", m_settings.gainY));
 +
 +      for (uint32_t e = 0; e < 2u; e++)
 +      {
@@ -861,25 +1120,33 @@ index 00000000..9a2806ae
 +}
 diff --git a/src/dxvk/dxvk_gaze_source.h b/src/dxvk/dxvk_gaze_source.h
 new file mode 100644
-index 00000000..8d6442da
+index 00000000..c06e1115
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_source.h
-@@ -0,0 +1,46 @@
+@@ -0,0 +1,60 @@
 +#pragma once
 +
++#include "dxvk_gaze_config.h"
 +#include "dxvk_gaze_map.h"
 +#include "dxvk_gaze_shm.h"
 +#include <chrono>
++#include <functional>
 +#include <string>
 +
 +namespace dxvk
 +{
++  // Live settings as given by the process environment.
++  GazeSettings loadGazeSettingsEnv();
++
 +  // Owned by the map worker. Mapping, heartbeat checks, gaze transforms,
 +  // fake gaze and map generation never touch the rendering thread.
 +  class DxvkGazeSource
 +  {
 +  public:
-+    DxvkGazeSource();
++    // The sink receives the settings whenever the live config file changes.
++    // It is called on the worker thread, from generate().
++    using SettingsSink = std::function<void(const GazeSettings &)>;
++    explicit DxvkGazeSource(SettingsSink sink = {});
 +    ~DxvkGazeSource();
 +    DxvkGazeSource(const DxvkGazeSource &) = delete;
 +    DxvkGazeSource &operator=(const DxvkGazeSource &) = delete;
@@ -896,9 +1163,14 @@ index 00000000..8d6442da
 +    const GazeShm *m_shm = nullptr;
 +    std::chrono::steady_clock::time_point m_nextOpen = {};
 +    gaze_bridge::Freshness m_sourceFreshness;
-+    bool m_debug = false, m_flipY = false, m_swapEyes = false;
-+    int m_forceFlipX[2] = {-1, -1}, m_forceFlipY[2] = {-1, -1};
-+    float m_gainY = 1.0f, m_fixedY = 0.25f;
++    bool m_debug = false;
++    float m_fixedY = 0.25f;
++    // Environment defaults, and those overridden by the live config file.
++    GazeSettings m_envSettings, m_settings;
++    SettingsSink m_sink;
++    std::string m_configPath, m_configText;
++    bool m_configLoaded = false;
++    std::chrono::steady_clock::time_point m_nextConfig = {};
 +    int m_fake = 0;
 +    std::string m_path;
 +    bool m_loggedNoGaze = false, m_lastValid = false;
@@ -909,14 +1181,15 @@ index 00000000..8d6442da
 +    void openSource();
 +    void closeSource();
 +    bool readGaze(Gaze &g);
++    void pollConfig(std::chrono::steady_clock::time_point now);
 +  };
 +}
 diff --git a/src/dxvk/dxvk_gaze_vrs.cpp b/src/dxvk/dxvk_gaze_vrs.cpp
 new file mode 100644
-index 00000000..b06cdd03
+index 00000000..8a099244
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_vrs.cpp
-@@ -0,0 +1,565 @@
+@@ -0,0 +1,593 @@
 +#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
@@ -939,6 +1212,11 @@ index 00000000..b06cdd03
 +  // header. Destruction joins the worker before closing its source mapping.
 +  struct DxvkGazeVrs::Worker
 +  {
++    // Latest live settings, published by the source on the worker thread.
++    // The render thread copies them with a try-lock when the revision moves.
++    dxvk::mutex settingsMutex;
++    GazeSettings settings;
++    std::atomic<uint32_t> settingsRev = {0u};
 +    DxvkGazeSource source;
 +    struct Generator
 +    {
@@ -948,7 +1226,12 @@ index 00000000..b06cdd03
 +    };
 +    GazeMapWorker<dxvk::thread, dxvk::mutex, dxvk::condition_variable, Generator> maps;
 +    Worker()
-+    : maps([] { env::setThreadName("dxvk-gaze-map"); },
++    : source([this](const GazeSettings &s) {
++        std::lock_guard<dxvk::mutex> lock(settingsMutex);
++        settings = s;
++        settingsRev.fetch_add(1u, std::memory_order_release);
++      }),
++      maps([] { env::setThreadName("dxvk-gaze-map"); },
 +        Generator{&source}, std::chrono::milliseconds(4)) { }
 +  };
 +
@@ -988,36 +1271,14 @@ index 00000000..b06cdd03
 +  DxvkGazeVrs::DxvkGazeVrs(DxvkDevice *device)
 +      : m_device(device)
 +  {
-+    m_r1 = getEnvFloat("DXVK_GAZE_R1", m_r1);
-+    m_r2 = getEnvFloat("DXVK_GAZE_R2", m_r2);
-+    m_fullArea = getEnvFloat("DXVK_GAZE_FULL_AREA", m_fullArea);
-+    m_midArea = getEnvFloat("DXVK_GAZE_MID_AREA", m_midArea);
++    applySettings(loadGazeSettingsEnv());
 +    m_minSize = uint32_t(getEnvFloat("DXVK_GAZE_MINSIZE", float(m_minSize)));
 +    m_debug = env::getEnvVar("DXVK_GAZE_DEBUG") == "1";
-+    m_dot = env::getEnvVar("DXVK_GAZE_DOT") == "1";
-+    m_dotRadius = int32_t(getEnvFloat("DXVK_GAZE_DOT_RADIUS", float(m_dotRadius)));
 +
 +    m_onlySamples = uint32_t(getEnvFloat("DXVK_GAZE_SAMPLES", 0.0f));
 +    m_onlyFormat = uint32_t(getEnvFloat("DXVK_GAZE_FMT", 0.0f));
 +
 +    m_grid = env::getEnvVar("DXVK_GAZE_FAKE") == "grid";
-+
-+    // Raw shading rate code for the outer zone: (log2(w) << 2) | log2(h)
-+    // 5 = 2x2, 6 = 2x4, 9 = 4x2, 10 = 4x4.
-+    // "auto" uses the largest rate supported by the current pass.
-+    std::string coarse = env::getEnvVar("DXVK_GAZE_COARSE");
-+
-+    if (coarse.empty())
-+      coarse = env::getEnvVar("DXVK_GAZE_MAXRATE");
-+
-+    if (coarse == "auto")
-+    {
-+      m_autoCoarse = true;
-+    }
-+    else if (!coarse.empty())
-+    {
-+      m_coarse = uint32_t(std::atof(coarse.c_str()));
-+    }
 +
 +    std::string forced = env::getEnvVar("DXVK_GAZE_SIZE");
 +    if (!forced.empty())
@@ -1031,8 +1292,24 @@ index 00000000..b06cdd03
 +                             ", double-buffered, texel ", m_texel.width, "x", m_texel.height,
 +                             ", max tiles ", m_maxTiles.width, "x", m_maxTiles.height,
 +                             ", r1=", m_r1, " r2=", m_r2, ", full_area=", m_fullArea,
-+                             ", mid_area=", m_midArea, ", coarse=", coarse,
++                             ", mid_area=", m_midArea, ", coarse=", m_autoCoarse ? std::string("auto") : std::to_string(m_coarse),
 +                             ", async map worker"));
++  }
++
++  // Raw shading rate code for the outer zone: (log2(w) << 2) | log2(h)
++  // 5 = 2x2, 6 = 2x4, 9 = 4x2, 10 = 4x4.
++  // "auto" uses the largest rate supported by the current pass.
++  void DxvkGazeVrs::applySettings(const GazeSettings &settings)
++  {
++    m_r1 = settings.r1;
++    m_r2 = settings.r2;
++    m_fullArea = settings.fullArea;
++    m_midArea = settings.midArea;
++    m_coarse = settings.coarse;
++    m_autoCoarse = settings.autoCoarse;
++    m_frame = settings.frame;
++    m_dot = settings.dot;
++    m_dotRadius = settings.dotRadius;
 +  }
 +
 +  DxvkGazeVrs::~DxvkGazeVrs()
@@ -1185,6 +1462,17 @@ index 00000000..b06cdd03
 +    if (candidate && m_onlyFormat && uint32_t(colorFormat) != m_onlyFormat)
 +      candidate = false;
 +
++    // Pick up live setting changes without waiting for the worker.
++    if (m_mapWorker && m_mapWorker->settingsRev.load(std::memory_order_acquire) != m_settingsRev)
++    {
++      std::unique_lock<dxvk::mutex> lock(m_mapWorker->settingsMutex, std::try_to_lock);
++      if (lock.owns_lock())
++      {
++        applySettings(m_mapWorker->settings);
++        m_settingsRev = m_mapWorker->settingsRev.load(std::memory_order_acquire);
++      }
++    }
++
 +    auto now = std::chrono::steady_clock::now();
 +
 +    if (m_debug)
@@ -1318,6 +1606,8 @@ index 00000000..b06cdd03
 +    request.r2 = m_r2;
 +    request.fullArea = m_fullArea;
 +    request.midArea = m_midArea;
++    request.frame = m_frame;
++    request.config = m_settingsRev;
 +
 +    if (m_mapWorker->maps.failed())
 +    {
@@ -1334,7 +1624,8 @@ index 00000000..b06cdd03
 +    // Do not upload a map already displayed or already pending on the GPU.
 +    auto matches = [&](const Rc<Slot> &slot) {
 +      return slot->shape == m_cpuMap->request.shape && slot->flags == m_cpuMap->request.flags
-+          && slot->coarse == m_cpuMap->request.coarse && slot->center == m_cpuMap->request.center;
++          && slot->coarse == m_cpuMap->request.coarse && slot->center == m_cpuMap->request.center
++          && slot->config == m_cpuMap->request.config;
 +    };
 +    const bool upload = back >= 0 && m_cpuMap && m_cpuMap->valid
 +        && m_cpuMap->request.shape == shape && m_cpuMap->request.coarse == coarse
@@ -1412,8 +1703,10 @@ index 00000000..b06cdd03
 +      slot->shape = shape;
 +      slot->flags = mapRequest.flags;
 +      slot->coarse = mapRequest.coarse;
++      slot->config = mapRequest.config;
 +      slot->center = mapRequest.center;
 +      slot->dotCenter = mapRequest.dotCenter;
++      slot->frame = m_cpuMap->frame;
 +      cmd->track(slot);
 +      cmd->queueSignal(slot->completion, m_buffers.upload(back));
 +    }
@@ -1431,11 +1724,19 @@ index 00000000..b06cdd03
 +    //  - normal: magenta dots at the displayed attachment's saved gaze,
 +    //    including its upload latency and tile-granularity update caching.
 +    //  - FAKE=grid: 8 differently colored squares at known framebuffer positions
-+    if ((m_dot || m_grid) && sbs)
++    //  - FRAME: outline of the displayed attachment's rate seams (any layout)
++    const bool dots = (m_dot || m_grid) && sbs;
++    if (dots || m_frame)
 +    {
 +      g_gazeDot.passActive = true;
 +      g_gazeDot.width = int32_t(extent.width);
 +      g_gazeDot.height = int32_t(extent.height);
++      g_gazeDot.count = 0;
++      g_gazeDot.frame = front->frame.data();
++      g_gazeDot.frameCount = uint32_t(front->frame.size());
++    }
++    if (dots)
++    {
 +      g_gazeDot.radius = m_dotRadius;
 +      g_gazeDot.x[0] = front->dotCenter[0];
 +      g_gazeDot.y[0] = front->dotCenter[1];
@@ -1484,13 +1785,14 @@ index 00000000..b06cdd03
 +}
 diff --git a/src/dxvk/dxvk_gaze_vrs.h b/src/dxvk/dxvk_gaze_vrs.h
 new file mode 100644
-index 00000000..ec6c4244
+index 00000000..9ac16719
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_vrs.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,106 @@
 +#pragma once
 +
 +#include "dxvk_gaze_buffer.h"
++#include "dxvk_gaze_dot.h"
 +
 +#include <array>
 +#include <chrono>
@@ -1506,6 +1808,7 @@ index 00000000..ec6c4244
 +  class DxvkDevice;
 +  class DxvkCommandList;
 +  struct GazeMap;
++  struct GazeSettings;
 +
 +  bool dxvkGazeVrsEnabled(const DxvkDevice *device);
 +
@@ -1546,8 +1849,10 @@ index 00000000..ec6c4244
 +      std::array<uint32_t, 5> shape = {};
 +      uint32_t flags = ~0u;
 +      uint32_t coarse = ~0u;
++      uint32_t config = ~0u;
 +      std::array<int32_t, 4> center = {-1, -1, -1, -1};
 +      std::array<int32_t, 4> dotCenter = {};
++      std::vector<GazeFrameRect> frame;
 +    };
 +    std::array<Rc<Slot>, 2> m_slots;
 +    GazeVrsBufferState m_buffers;
@@ -1556,11 +1861,13 @@ index 00000000..ec6c4244
 +    std::unique_ptr<Worker> m_mapWorker;
 +    std::unique_ptr<GazeMap> m_cpuMap;
 +    bool m_loggedWorkerFailure = false;
++    // Revision of the worker's live settings last copied into the fields below.
++    uint32_t m_settingsRev = 0u;
 +
 +    VkExtent2D m_texel = {16u, 16u};
 +    VkExtent2D m_maxTiles = {512u, 512u};
 +
-+    // Configuration
++    // Configuration. Fields set by applySettings() follow the live config.
 +    float m_r1 = 0.20f;
 +    float m_r2 = 0.40f;
 +    float m_fullArea = -1.0f;
@@ -1574,6 +1881,7 @@ index 00000000..ec6c4244
 +    bool m_dot = false;
 +    bool m_grid = false;
 +    int32_t m_dotRadius = 24;
++    uint32_t m_frame = 0u; // seam outline thickness in pixels, 0 = off
 +    uint32_t m_onlySamples = 0u; // 0 = any; else only passes with this color sample count
 +    uint32_t m_onlyFormat = 0u;  // 0 = any; else only passes with this VkFormat value
 +    uint32_t m_forceW = 0u;
@@ -1583,6 +1891,7 @@ index 00000000..ec6c4244
 +    std::chrono::steady_clock::time_point m_nextSummary = {};
 +
 +    bool createResources();
++    void applySettings(const GazeSettings &settings);
 +  };
 +
 +}
