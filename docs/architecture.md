@@ -124,6 +124,23 @@ displayed slot's segments at the end of the pass with `vkCmdClearAttachments`,
 in both the side-by-side and the two-layer layout. No segments are generated
 when the option is off.
 
+## Live settings
+
+`dxvk-gaze-map` also re-reads the settings file (`DXVK_GAZE_CONFIG`, default
+`Z:\dev\shm\vrchat_dfr_config`) every 500 ms after its first request. The
+file holds `NAME=value` lines with the environment variable names. When its
+contents change, the worker rebuilds the settings from the environment
+defaults plus the file, applies the gaze-transform settings itself and
+publishes the rest under a mutex with a revision counter. A removed file
+restores the environment values. The render thread compares the revision each
+pass and copies the settings with a try-lock, so it never waits or touches the
+file. The revision is part of every map request and is stored with each GPU
+slot: a settings change regenerates and re-uploads the map even for a
+stationary gaze, and the previous attachment stays in use until then.
+Pass selection (`FMT`, `SAMPLES`, `SIZE`, `MINSIZE`) and the gaze source
+(`FILE`, `FAKE`) are fixed at startup.
+
+`dxvk_gaze_config.h` holds the settings and their parser,
 `dxvk_gaze_source.*` owns the CPU gaze adapter, `dxvk_gaze_map.h` contains the
 map algorithm and mailbox/worker, and `dxvk_gaze_vrs.*` handles Vulkan integration.
 The worker implementation is private to the Vulkan integration source file so

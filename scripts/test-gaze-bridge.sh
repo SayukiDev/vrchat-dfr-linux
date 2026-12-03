@@ -10,7 +10,7 @@ patch = (root / 'patches/dxvk-gaze-vrs.patch').read_text()
 section = patch.split('+++ b/src/dxvk/dxvk_gaze_shm.h\n', 1)[1].split('diff --git ', 1)[0]
 embedded = ''.join(line[1:] + '\n' for line in section.splitlines() if line.startswith('+'))
 assert embedded == (root / 'shared/gaze_shm.h').read_text(), 'DXVK protocol header differs from canonical ABI'
-for name in ('dxvk_gaze_buffer.h', 'dxvk_gaze_dot.h', 'dxvk_gaze_map.h'):
+for name in ('dxvk_gaze_buffer.h', 'dxvk_gaze_config.h', 'dxvk_gaze_dot.h', 'dxvk_gaze_map.h'):
     section = patch.split(f'+++ b/src/dxvk/{name}\n', 1)[1].split('diff --git ', 1)[0]
     header = ''.join(line[1:] + '\n' for line in section.splitlines() if line.startswith('+'))
     (root / 'build' / name).write_text(header)
@@ -20,6 +20,8 @@ common=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers)
 "$repo_dir/build/gaze-unit"
 "${CXX:-c++}" "${common[@]}" -I"$repo_dir/build" "$repo_dir/tests/gaze_buffer_unit.cpp" -o "$repo_dir/build/gaze-buffer-unit"
 "$repo_dir/build/gaze-buffer-unit"
+"${CXX:-c++}" "${common[@]}" -I"$repo_dir/build" "$repo_dir/tests/gaze_config_unit.cpp" -o "$repo_dir/build/gaze-config-unit"
+"$repo_dir/build/gaze-config-unit"
 "${CXX:-c++}" "${common[@]}" -pthread -I"$repo_dir/build" "$repo_dir/tests/gaze_map_unit.cpp" -o "$repo_dir/build/gaze-map-unit"
 "$repo_dir/build/gaze-map-unit"
 "${CXX:-c++}" "${common[@]}" "$repo_dir/tools/openxr-gaze-bridge.cpp" \

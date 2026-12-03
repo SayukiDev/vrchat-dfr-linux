@@ -84,6 +84,12 @@ static void checkFrame(GazeMapRequest r)
   assert(result.frame.empty());
   r.frame = 3u;
   assert(!r.sameMap(result.request));
+  {
+    // A live settings change invalidates the tile-granularity cache.
+    auto changed = result.request;
+    changed.config++;
+    assert(!changed.sameMap(result.request));
+  }
   generateGazeMap(r, result);
   const int32_t w = int32_t(r.shape[0]), h = int32_t(r.shape[1]);
   const int32_t tw = int32_t(r.texel[0]), th = int32_t(r.texel[1]);
