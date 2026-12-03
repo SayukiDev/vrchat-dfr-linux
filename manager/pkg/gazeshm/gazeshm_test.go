@@ -44,6 +44,34 @@ func TestWriterAndReader(t *testing.T) {
 	if p := Read(path); !p.Found || p.Valid {
 		t.Fatalf("closed file: %+v", p)
 	}
+	// The settings revision moves beside a running writer, which keeps it.
+	w2, err := Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Touch(path); err != nil {
+		t.Fatal(err)
+	}
+	rev := Revision(path)
+	w2.Publish(true, [2]float32{0.1, 0.2}, [2]float32{0.3, 0.4})
+	if p := Read(path); !p.Valid || rev == 0 || Revision(path) != rev {
+		t.Fatalf("after Touch: %+v, revision %d then %d", p, rev, Revision(path))
+	}
+	if err := Touch(path); err != nil || Revision(path) == rev {
+		t.Fatalf("second Touch: %v, revision %d", err, Revision(path))
+	}
+	w2.Close()
+	// With no writer yet, Touch makes a file a writer can take over.
+	fresh := filepath.Join(t.TempDir(), "gaze")
+	if err := Touch(fresh); err != nil || Revision(fresh) == 0 || Read(fresh).Found {
+		t.Fatalf("Touch on a missing file: %v, %+v", err, Read(fresh))
+	}
+	w3, err := Create(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w3.Close()
+
 	// The lock went with the writer.
 	w, err = Create(path)
 	if err != nil {

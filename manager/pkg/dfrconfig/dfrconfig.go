@@ -142,7 +142,7 @@ func Parse(base Settings, text string) Settings {
 }
 
 // Write puts the settings in the file at path, whole at once: DXVK reads it
-// twice a second and must never see half of it.
+// when told to and must never see half of it.
 func Write(path string, s Settings) error {
 	s.Normalize()
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".dfr-config-*")

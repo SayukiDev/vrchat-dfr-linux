@@ -62,6 +62,12 @@ int main() {
   assert(!freshness.observe(seq, now+std::chrono::milliseconds(104)));
   publish(&packet, {});
   assert(snapshot(&packet, read, seq) && !read.valid);
+  // The settings revision is someone else's word: the gaze writer keeps it.
+  store(&packet.words[ConfigWord], 0x1234u);
+  store(&packet.words[ConfigWord + 1], 7u);
+  publish(&packet, good);
+  assert(configRevision(&packet) == 0x1234u && load(&packet.words[ConfigWord + 1]) == 0u);
+  assert(snapshot(&packet, read, seq) && read.valid);
   store(&packet.words[1], 999);
   assert(!snapshot(&packet, read, seq));
   publish(&packet, good);

@@ -1,12 +1,14 @@
 package gazeshm
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -87,7 +89,8 @@ func (w *Writer) Publish(valid bool, u, v [2]float32) {
 		w.store(5+e, math.Float32bits(u[e]))
 		w.store(7+e, math.Float32bits(v[e]))
 	}
-	for i := 9; i < 16; i++ {
+	// Word 9 is the settings revision, which is not the gaze writer's.
+	for i := configWord + 1; i < 16; i++ {
 		w.store(i, 0)
 	}
 	w.store(3, seq+1)
@@ -103,4 +106,58 @@ func (w *Writer) Close() error {
 		err = cerr
 	}
 	return err
+}
+
+// configWord is the settings revision: the reader reloads the live settings
+// file when this word differs from the one it last saw. It belongs to
+// whoever changes the settings, whichever program writes the gaze.
+const configWord = 9
+
+// Touch tells the reader of the gaze file at path that the live settings
+// changed, by storing a new settings revision in it. It takes no lock and
+// leaves the gaze alone, so it works beside a running writer. Where no
+// writer has made the file yet, Touch makes it, empty of gaze: a reader
+// that maps it later still sees the revision.
+func Touch(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("視線ファイルが通常のファイルではありません: %s", path)
+	}
+	if info.Size() < size {
+		if err := f.Truncate(size); err != nil {
+			return err
+		}
+	}
+	mem, err := syscall.Mmap(int(f.Fd()), 0, size, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		return err
+	}
+	defer syscall.Munmap(mem)
+	word := (*uint32)(unsafe.Pointer(&mem[configWord*4]))
+	// A time, not a count: a file made anew after a reboot must not come
+	// back to a revision a running reader has already seen.
+	next := uint32(time.Now().UnixMilli())
+	if next == atomic.LoadUint32(word) {
+		next++
+	}
+	atomic.StoreUint32(word, next)
+	return nil
+}
+
+// Revision is the settings revision in the gaze file at path, 0 where there
+// is no file.
+func Revision(path string) uint32 {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) < size {
+		return 0
+	}
+	return binary.LittleEndian.Uint32(data[configWord*4:])
 }

@@ -9,7 +9,8 @@ the **bridge process**.
 
     DFR Manager
       |-- pkg/proton     --> <Proton>/files/lib/wine/dxvk/x86_64-windows/{d3d11,dxgi}.dll
-      |-- pkg/dfrconfig  --> /dev/shm/vrchat_dfr_config   (read by DXVK every 500 ms)
+      |-- pkg/dfrconfig  --> /dev/shm/vrchat_dfr_config   (reloaded by DXVK when the settings
+      |                                                    revision in the gaze file moves)
       |-- pkg/bridge     --> openxr-gaze-bridge (child process)
       |-- pkg/gazeshm    <-- /dev/shm/vrchat_dfr_gaze     (read to show status;
       |                                                    written with SteamVR as the source)
@@ -45,8 +46,11 @@ Package-managed Protons are overwritten by their next update.
 
 The manager keeps the settings in `~/.config/DFR-Manager/settings.json` and
 writes the DXVK file from them at startup and on every change, by rename, so
-DXVK never reads half a file. `/dev/shm` is emptied by a reboot; the JSON is
-what lasts. Values are normalised first (areas ordered and in range, a known
+DXVK never reads half a file. It then stores a new settings revision in the
+shared gaze file (word 9, without taking the writer's lock), which is what
+makes DXVK reload the settings; the gaze file is made, empty of gaze, if no
+writer has made it yet. `/dev/shm` is emptied by a reboot; the JSON is what
+lasts. Values are normalised first (areas ordered and in range, a known
 rate code). `DXVK_GAZE_FRAME=1` means "default thickness" to DXVK, so a
 one-pixel frame is written as two.
 
@@ -118,6 +122,6 @@ window, the panel's keys, the gaze file writer against the reader and the
 mapping of foveation centers. `GUI_SNAPSHOT_DIR=<dir>` writes a PNG per page.
 
 The dashboard panel and gaze from SteamVR have been used on SteamVR for Linux
-with Steam Link and a Pico 4 Pro. The call gives no gaze while the headset is
+with Steam Link and a Pico 4 Pro, and with a Galaxy XR. The call gives no gaze while the headset is
 in standby; `dfr-manager -gaze-probe` prints what it gives for three seconds.
 Not yet checked: the `pkexec` path.

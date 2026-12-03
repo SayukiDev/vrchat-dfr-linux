@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -232,23 +233,31 @@ func isDark(theme string) bool {
 }
 
 // followConfig writes the live settings file as the manager starts and as
-// the settings change. /dev/shm is emptied by a reboot, so the file is
+// the settings change, and tells DXVK to reload it. /dev/shm is emptied by a reboot, so the file is
 // written anew each time: the manager's own settings are what lasts.
 func (a *App) followConfig() {
 	var (
 		wrote dfrconfig.Settings
 		path  string
+		gaze  string
 	)
 	write := func(o *options.Options) error {
-		if o.ConfigPath == path && o.DFR == wrote {
+		if o.ConfigPath == path && o.GazePath == gaze && o.DFR == wrote {
 			return nil
 		}
 		err := dfrconfig.Write(o.ConfigPath, o.DFR)
+		if err == nil {
+			// DXVK does not watch the settings file: it reloads it when
+			// the settings revision in the gaze file moves.
+			if err = gazeshm.Touch(o.GazePath); err != nil {
+				err = fmt.Errorf("設定の変更をゲームに通知できません: %w", err)
+			}
+		}
 		msg := ""
 		if err != nil {
 			msg = err.Error()
 		} else {
-			wrote, path = o.DFR, o.ConfigPath
+			wrote, path, gaze = o.DFR, o.ConfigPath, o.GazePath
 		}
 		a.st.Update(func(s *state.Snapshot) { s.ConfigErr = msg })
 		return err

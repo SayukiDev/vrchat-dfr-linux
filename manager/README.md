@@ -12,8 +12,8 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   `pkexec`.
 - **DFR settings** – the areas, the outer shading rate, the debug overlays and
   the gaze corrections. Changes are written to the live settings file
-  (`/dev/shm/vrchat_dfr_config`), which the patched DXVK re-reads twice a
-  second, so a running game follows them without a restart. The manager keeps
+  (`/dev/shm/vrchat_dfr_config`), and the patched DXVK is told to reload it
+  through the shared gaze file, so a running game follows them at once. The manager keeps
   the values itself and rewrites the file at startup, as `/dev/shm` is emptied
   by a reboot.
 - **Gaze bridge** – starts and stops `openxr-gaze-bridge`, shows its output and
@@ -66,7 +66,7 @@ Screenshots of every page are written by the tests with
 Built and covered by automated tests (Proton install/restore on a made-up
 tree, the settings file, every page, the panel's keys). The dashboard panel and
 gaze from SteamVR have been used on SteamVR for Linux with Steam Link and a
-Pico 4 Pro. The administrator (`pkexec`) path still needs a live check.
+Pico 4 Pro, and with a Galaxy XR. The administrator (`pkexec`) path still needs a live check.
 
 The patched DXVK does nothing without `DXVK_GAZE_VRS=1`. Put the generated
 launch options on the game, or, for a Proton kept for this purpose, a

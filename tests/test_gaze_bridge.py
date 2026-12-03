@@ -70,7 +70,13 @@ with tempfile.TemporaryDirectory(prefix="gaze-bridge-test-") as directory:
         competitor = launch(path)
         _, error = competitor.communicate(timeout=3)
         assert competitor.returncode == 1 and "lock" in error
-        wait_for(path, lambda p: p[4] == 1 and p[3] != words[3])
+        words = wait_for(path, lambda p: p[4] == 1 and p[3] != words[3])
+        # The settings revision (word 9) is written by whoever changes the
+        # live settings, not by the bridge: it survives the bridge's packets.
+        with path.open("r+b") as file, mmap.mmap(file.fileno(), 64) as memory:
+            memory[36:40] = struct.pack("<I", 0xC0FFEE)
+        after = wait_for(path, lambda p: p[4] == 1 and p[3] != words[3])
+        assert after[9] == 0xC0FFEE and after[10:] == (0,) * 6, after
         # Retain an mmap exactly as DXVK does, including across writer restarts.
         with path.open("rb") as file, mmap.mmap(file.fileno(), 64, access=mmap.ACCESS_READ) as memory:
             stop(process)

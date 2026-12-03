@@ -81,7 +81,8 @@ independent polling, invalidation/recovery, failure and worker shutdown.
 Canonical gaze behaviour ends at `DXVK_GAZE_COMMIT`. Two changes made in this
 repository come after it and are not in the canonical branch: the seam outline
 (`DXVK_GAZE_FRAME`) and the live settings file (`DXVK_GAZE_CONFIG`,
-`dxvk_gaze_config.h`). The patch is regenerated from `.work/dxvk` with
+`dxvk_gaze_config.h`), reloaded on the settings revision in word 9 of the
+shared gaze file. The patch is regenerated from `.work/dxvk` with
 `git add -N src/dxvk/dxvk_gaze_*` followed by `git diff`.
 
 The working DXVK build configuration was:
