@@ -116,6 +116,14 @@ changes use full-rate rendering until a compatible map is ready. Invalid gaze
 or worker failure disables VRS. Debug DOT uses the gaze saved with the displayed
 GPU attachment, including worker and upload latency.
 
+`DXVK_GAZE_FRAME` outlines the seams between shading-rate areas. The worker
+derives the line segments from the finished tile map (every edge between tiles
+of different rate, except the side-by-side eye boundary) and they travel with
+the map and its GPU slot like the DOT coordinates. The render thread draws the
+displayed slot's segments at the end of the pass with `vkCmdClearAttachments`,
+in both the side-by-side and the two-layer layout. No segments are generated
+when the option is off.
+
 `dxvk_gaze_source.*` owns the CPU gaze adapter, `dxvk_gaze_map.h` contains the
 map algorithm and mailbox/worker, and `dxvk_gaze_vrs.*` handles Vulkan integration.
 The worker implementation is private to the Vulkan integration source file so

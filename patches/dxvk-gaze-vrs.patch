@@ -17,7 +17,7 @@ index 38891eb0..8365daa1 100644
              float                   depthBiasConstantFactor,
              float                   depthBiasClamp,
 diff --git a/src/dxvk/dxvk_context.cpp b/src/dxvk/dxvk_context.cpp
-index 66b2c539..a58b7623 100644
+index 66b2c539..e229f73b 100644
 --- a/src/dxvk/dxvk_context.cpp
 +++ b/src/dxvk/dxvk_context.cpp
 @@ -7,6 +7,7 @@
@@ -81,12 +81,54 @@ index 66b2c539..a58b7623 100644
        m_cmd->cmdBeginRendering(DxvkCmdBuffer::ExecBuffer, &renderingInfo);
      }
  
-@@ -6614,6 +6659,38 @@ namespace dxvk {
+@@ -6614,6 +6659,80 @@ namespace dxvk {
        m_cmd->cmdExecuteCommands(1, &cmdBuffer);
      }
  
 +    if (g_gazeDot.passActive) {
 +      g_gazeDot.passActive = false;
++
++      // Seam outline first, so the gaze dots stay on top of it.
++      // Green borders the full-rate area, orange the coarsest one.
++      static const float frameColors[2][3] = {
++        { 0.0f, 1.0f, 0.0f }, { 1.0f, 0.5f, 0.0f } };
++      std::array<VkClearRect, 256> frameRects;
++
++      for (uint32_t zone = 0u; zone < 2u && g_gazeDot.frame; zone++) {
++        VkClearAttachment frameClear = { };
++        frameClear.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++        frameClear.colorAttachment = 0u;
++        frameClear.clearValue.color.float32[0] = frameColors[zone][0];
++        frameClear.clearValue.color.float32[1] = frameColors[zone][1];
++        frameClear.clearValue.color.float32[2] = frameColors[zone][2];
++        frameClear.clearValue.color.float32[3] = 1.0f;
++
++        uint32_t n = 0u;
++
++        for (uint32_t i = 0u; i <= g_gazeDot.frameCount; i++) {
++          if (n == frameRects.size() || (n && i == g_gazeDot.frameCount)) {
++            m_cmd->cmdClearAttachments(DxvkCmdBuffer::ExecBuffer, 1, &frameClear, n, frameRects.data());
++            n = 0u;
++          }
++
++          if (i == g_gazeDot.frameCount)
++            break;
++
++          const auto& f = g_gazeDot.frame[i];
++
++          if (f.zone != zone)
++            continue;
++
++          auto& r = frameRects[n++];
++          r.rect.offset = { f.x, f.y };
++          r.rect.extent = { uint32_t(f.w), uint32_t(f.h) };
++          r.baseArrayLayer = f.layer;
++          r.layerCount = 1u;
++        }
++      }
++
++      g_gazeDot.frame = nullptr;
++      g_gazeDot.frameCount = 0u;
 +
 +      for (uint32_t i = 0u; i < g_gazeDot.count && i < 16u; i++) {
 +        const auto& d = g_gazeDot.dots[i];
@@ -260,10 +302,10 @@ index 00000000..f5407168
 +}
 diff --git a/src/dxvk/dxvk_gaze_dot.h b/src/dxvk/dxvk_gaze_dot.h
 new file mode 100644
-index 00000000..71ccea17
+index 00000000..1396eccf
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_dot.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,44 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -275,6 +317,14 @@ index 00000000..71ccea17
 +  {
 +    int32_t x = 0, y = 0, r = 24; // center and half-size, framebuffer pixels
 +    float rgb[3] = {1.0f, 0.0f, 1.0f};
++  };
++
++  // One line segment of the shading-rate seam outline, framebuffer pixels.
++  // zone 0 borders the full-rate area, zone 1 separates the two coarse rates.
++  struct GazeFrameRect
++  {
++    int32_t x = 0, y = 0, w = 0, h = 0;
++    uint32_t layer = 0u, zone = 0u;
 +  };
 +
 +  // Debug overlay drawn at the end of eye passes with vkCmdClearAttachments.
@@ -290,6 +340,11 @@ index 00000000..71ccea17
 +
 +    uint32_t count = 0;
 +    GazeDotRect dots[16];
++
++    // Seam outline of the displayed attachment. Owned by its GPU slot and
++    // only valid until the end of the pass that set passActive.
++    const GazeFrameRect *frame = nullptr;
++    uint32_t frameCount = 0;
 +  };
 +
 +  inline GazeDotState g_gazeDot;
@@ -298,10 +353,10 @@ index 00000000..71ccea17
 \ No newline at end of file
 diff --git a/src/dxvk/dxvk_gaze_map.h b/src/dxvk/dxvk_gaze_map.h
 new file mode 100644
-index 00000000..92d164de
+index 00000000..856cb2c0
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_map.h
-@@ -0,0 +1,192 @@
+@@ -0,0 +1,260 @@
 +#pragma once
 +
 +#include <algorithm>
@@ -317,6 +372,8 @@ index 00000000..92d164de
 +#include <thread>
 +#include <vector>
 +
++#include "dxvk_gaze_dot.h"
++
 +namespace dxvk
 +{
 +  struct GazeMapRequest
@@ -327,6 +384,8 @@ index 00000000..92d164de
 +    std::array<float, 2> fx = {}, fy = {};
 +    std::array<int32_t, 4> center = {}, dotCenter = {};
 +    uint32_t flags = 0u, coarse = 5u;
++    // Debug seam outline thickness in pixels; 0 disables outline generation.
++    uint32_t frame = 0u;
 +    float r1 = 0.20f, r2 = 0.40f;
 +    float fullArea = -1.0f, midArea = -1.0f;
 +
@@ -335,7 +394,7 @@ index 00000000..92d164de
 +      // Preserve the existing tile-granularity gaze update cache.
 +      return shape == other.shape && texel == other.texel
 +          && center == other.center && flags == other.flags && coarse == other.coarse
-+          && r1 == other.r1 && r2 == other.r2
++          && frame == other.frame && r1 == other.r1 && r2 == other.r2
 +          && fullArea == other.fullArea && midArea == other.midArea;
 +    }
 +  };
@@ -345,7 +404,70 @@ index 00000000..92d164de
 +    GazeMapRequest request;
 +    bool valid = true;
 +    std::vector<uint8_t> data;
++    std::vector<GazeFrameRect> frame;
 +  };
++
++  // Outline every edge between tiles of different shading rate, so the frame
++  // shows the areas of the generated map rather than the requested radii.
++  // The side-by-side eye boundary is a layout edge, not a seam, and is skipped.
++  inline void generateGazeFrame(const GazeMap &map, std::vector<GazeFrameRect> &frame)
++  {
++    frame.clear();
++    const GazeMapRequest &request = map.request;
++    if (!request.frame)
++      return;
++    const int32_t width = int32_t(request.shape[0]), height = int32_t(request.shape[1]);
++    const uint32_t layers = request.shape[2];
++    const uint32_t tw = request.texel[0], th = request.texel[1];
++    const uint32_t tilesX = (request.shape[0] + tw - 1u) / tw;
++    const uint32_t tilesY = (request.shape[1] + th - 1u) / th;
++    const uint32_t layerStride = (tilesX * tilesY + 3u) & ~3u;
++    const float eyeW = layers == 1u ? float(width) * 0.5f : float(width);
++    const int32_t before = int32_t(request.frame / 2u), after = int32_t(request.frame) - before;
++    auto eye = [&](uint32_t tx) { return (float(tx) + 0.5f) * float(tw) < eyeW ? 0u : 1u; };
++    auto add = [&](uint32_t layer, uint32_t zone, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
++      x0 = std::max(x0, 0); y0 = std::max(y0, 0);
++      x1 = std::min(x1, width); y1 = std::min(y1, height);
++      if (x1 > x0 && y1 > y0)
++        frame.push_back({x0, y0, x1 - x0, y1 - y0, layer, zone});
++    };
++    for (uint32_t l = 0u; l < layers; l++)
++    {
++      const uint8_t *tiles = map.data.data() + size_t(l) * layerStride;
++      // 0 = no seam, otherwise zone + 1.
++      auto seam = [&](uint32_t a, uint32_t b) {
++        return tiles[a] == tiles[b] ? 0u : (tiles[a] && tiles[b] ? 2u : 1u);
++      };
++      for (uint32_t ty = 0u; ty < tilesY; ty++)
++      {
++        const int32_t top = int32_t(ty * th), bottom = int32_t((ty + 1u) * th);
++        // Vertical edges to the right-hand neighbour.
++        for (uint32_t tx = 0u; tx + 1u < tilesX; tx++)
++        {
++          const uint32_t s = seam(ty * tilesX + tx, ty * tilesX + tx + 1u);
++          if (!s || eye(tx) != eye(tx + 1u))
++            continue;
++          const int32_t x = int32_t((tx + 1u) * tw);
++          add(l, s - 1u, x - before, top - before, x + after, bottom + after);
++        }
++        if (ty + 1u == tilesY)
++          break;
++        // Horizontal edges to the row below, merged into runs.
++        for (uint32_t tx = 0u; tx < tilesX;)
++        {
++          const uint32_t s = seam(ty * tilesX + tx, (ty + 1u) * tilesX + tx);
++          uint32_t end = tx + 1u;
++          while (s && end < tilesX && eye(end) == eye(tx)
++              && seam(ty * tilesX + end, (ty + 1u) * tilesX + end) == s)
++            end++;
++          if (s)
++            add(l, s - 1u, int32_t(tx * tw) - before, bottom - before,
++                int32_t(end * tw) + after, bottom + after);
++          tx = end;
++        }
++      }
++    }
++  }
 +
 +  inline void generateGazeMap(const GazeMapRequest &request, GazeMap &result)
 +  {
@@ -388,6 +510,7 @@ index 00000000..92d164de
 +      std::fill(result.data.begin() + size_t(l) * layerStride + tilesX * tilesY,
 +          result.data.begin() + size_t(l + 1u) * layerStride, 0u);
 +    }
++    generateGazeFrame(result, result.frame);
 +  }
 +
 +  struct GazeMapGenerator
@@ -913,10 +1036,10 @@ index 00000000..8d6442da
 +}
 diff --git a/src/dxvk/dxvk_gaze_vrs.cpp b/src/dxvk/dxvk_gaze_vrs.cpp
 new file mode 100644
-index 00000000..b06cdd03
+index 00000000..566cb8a0
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_vrs.cpp
-@@ -0,0 +1,565 @@
+@@ -0,0 +1,581 @@
 +#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
@@ -996,6 +1119,12 @@ index 00000000..b06cdd03
 +    m_debug = env::getEnvVar("DXVK_GAZE_DEBUG") == "1";
 +    m_dot = env::getEnvVar("DXVK_GAZE_DOT") == "1";
 +    m_dotRadius = int32_t(getEnvFloat("DXVK_GAZE_DOT_RADIUS", float(m_dotRadius)));
++
++    // Outline the seams between shading-rate areas. Any value above 1 is the
++    // line thickness in pixels.
++    const float frame = getEnvFloat("DXVK_GAZE_FRAME", 0.0f);
++    if (frame >= 1.0f)
++      m_frame = frame > 1.0f ? std::min(uint32_t(frame), 64u) : 3u;
 +
 +    m_onlySamples = uint32_t(getEnvFloat("DXVK_GAZE_SAMPLES", 0.0f));
 +    m_onlyFormat = uint32_t(getEnvFloat("DXVK_GAZE_FMT", 0.0f));
@@ -1318,6 +1447,7 @@ index 00000000..b06cdd03
 +    request.r2 = m_r2;
 +    request.fullArea = m_fullArea;
 +    request.midArea = m_midArea;
++    request.frame = m_frame;
 +
 +    if (m_mapWorker->maps.failed())
 +    {
@@ -1414,6 +1544,7 @@ index 00000000..b06cdd03
 +      slot->coarse = mapRequest.coarse;
 +      slot->center = mapRequest.center;
 +      slot->dotCenter = mapRequest.dotCenter;
++      slot->frame = m_cpuMap->frame;
 +      cmd->track(slot);
 +      cmd->queueSignal(slot->completion, m_buffers.upload(back));
 +    }
@@ -1431,11 +1562,19 @@ index 00000000..b06cdd03
 +    //  - normal: magenta dots at the displayed attachment's saved gaze,
 +    //    including its upload latency and tile-granularity update caching.
 +    //  - FAKE=grid: 8 differently colored squares at known framebuffer positions
-+    if ((m_dot || m_grid) && sbs)
++    //  - FRAME: outline of the displayed attachment's rate seams (any layout)
++    const bool dots = (m_dot || m_grid) && sbs;
++    if (dots || m_frame)
 +    {
 +      g_gazeDot.passActive = true;
 +      g_gazeDot.width = int32_t(extent.width);
 +      g_gazeDot.height = int32_t(extent.height);
++      g_gazeDot.count = 0;
++      g_gazeDot.frame = front->frame.data();
++      g_gazeDot.frameCount = uint32_t(front->frame.size());
++    }
++    if (dots)
++    {
 +      g_gazeDot.radius = m_dotRadius;
 +      g_gazeDot.x[0] = front->dotCenter[0];
 +      g_gazeDot.y[0] = front->dotCenter[1];
@@ -1484,13 +1623,14 @@ index 00000000..b06cdd03
 +}
 diff --git a/src/dxvk/dxvk_gaze_vrs.h b/src/dxvk/dxvk_gaze_vrs.h
 new file mode 100644
-index 00000000..ec6c4244
+index 00000000..a5c0c116
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_vrs.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,101 @@
 +#pragma once
 +
 +#include "dxvk_gaze_buffer.h"
++#include "dxvk_gaze_dot.h"
 +
 +#include <array>
 +#include <chrono>
@@ -1548,6 +1688,7 @@ index 00000000..ec6c4244
 +      uint32_t coarse = ~0u;
 +      std::array<int32_t, 4> center = {-1, -1, -1, -1};
 +      std::array<int32_t, 4> dotCenter = {};
++      std::vector<GazeFrameRect> frame;
 +    };
 +    std::array<Rc<Slot>, 2> m_slots;
 +    GazeVrsBufferState m_buffers;
@@ -1574,6 +1715,7 @@ index 00000000..ec6c4244
 +    bool m_dot = false;
 +    bool m_grid = false;
 +    int32_t m_dotRadius = 24;
++    uint32_t m_frame = 0u; // seam outline thickness in pixels, 0 = off
 +    uint32_t m_onlySamples = 0u; // 0 = any; else only passes with this color sample count
 +    uint32_t m_onlyFormat = 0u;  // 0 = any; else only passes with this VkFormat value
 +    uint32_t m_forceW = 0u;

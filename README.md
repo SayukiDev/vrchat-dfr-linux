@@ -61,7 +61,8 @@ the polling rate, sample-age limit, output path and timed diagnostic options.
 
     DXVK_GAZE_VRS=1 DXVK_GAZE_FMT=97 DXVK_GAZE_FLIP_Y=1 DXVK_GAZE_FULL_AREA=45 DXVK_GAZE_MID_AREA=65 DXVK_GAZE_COARSE=auto
 
-Add `DXVK_GAZE_DEBUG=1 DXVK_GAZE_DOT=1` to draw the gaze dots. See
+Add `DXVK_GAZE_DEBUG=1 DXVK_GAZE_DOT=1` to draw the gaze dots, and
+`DXVK_GAZE_FRAME=1` to outline the shading-rate areas. See
 [`config/vrchat.env`](config/vrchat.env).
 
 Verify the shared-memory file exists while a session is up:
@@ -99,6 +100,7 @@ remove or truncate it while a reader is running.
 | `DXVK_GAZE_COARSE` | Outer shading-rate code (`auto` = Highest available for your system), you may also enter an int |
 | `DXVK_GAZE_DEBUG=1` | Pass/gaze diagnostics |
 | `DXVK_GAZE_DOT=1` | Draw dots at the gaze position used by the displayed VRS image, including upload latency (SBS only) |
+| `DXVK_GAZE_FRAME=1` | Outline the seams between shading-rate areas: green around the full-rate area, orange around the 2×2 area. Follows the displayed VRS image tile by tile. A value above 1 sets the line thickness in pixels (default 3) |
 | `DXVK_GAZE_SWAP_EYES=1` | Swap per-eye gaze data |
 | `DXVK_GAZE_GAIN_Y` | Scale vertical gaze offset around center |
 | `DXVK_GAZE_FLIPX_L/R`, `FLIPY_L/R` | Force per-eye X/Y flip |

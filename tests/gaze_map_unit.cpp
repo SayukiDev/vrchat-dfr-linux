@@ -73,6 +73,68 @@ static void checkPixels(const GazeMapRequest &r)
       assert(result.data[size_t(l) * stride + i] == 0u);
 }
 
+// The debug outline must cover every edge between same-eye tiles of different
+// rate, stay inside the target, and never mark the interior of an area.
+static void checkFrame(GazeMapRequest r)
+{
+  GazeMap result;
+  result.frame.resize(3u);
+  r.frame = 0u;
+  generateGazeMap(r, result);
+  assert(result.frame.empty());
+  r.frame = 3u;
+  assert(!r.sameMap(result.request));
+  generateGazeMap(r, result);
+  const int32_t w = int32_t(r.shape[0]), h = int32_t(r.shape[1]);
+  const int32_t tw = int32_t(r.texel[0]), th = int32_t(r.texel[1]);
+  const int32_t tx = (w + tw - 1) / tw, ty = (h + th - 1) / th;
+  const uint32_t stride = (uint32_t(tx * ty) + 3u) & ~3u;
+  const float eyeW = r.shape[2] == 1u ? w * 0.5f : float(w);
+  auto eye = [&](int32_t x) { return (x + 0.5f) * tw < eyeW ? 0 : 1; };
+  size_t seams = 0u;
+  for (uint32_t l = 0; l < r.shape[2]; ++l)
+  {
+    const uint8_t *tiles = result.data.data() + size_t(l) * stride;
+    std::vector<uint8_t> zone(size_t(w) * h, 0u);
+    for (const auto &f : result.frame)
+    {
+      if (f.layer != l) continue;
+      assert(f.zone < 2u && f.w > 0 && f.h > 0);
+      assert(f.x >= 0 && f.y >= 0 && f.x + f.w <= w && f.y + f.h <= h);
+      // A line is at most its own thickness away from the tiles it separates.
+      const int32_t x0 = std::max(f.x - 3, 0) / tw, x1 = std::min(f.x + f.w + 2, w - 1) / tw;
+      const int32_t y0 = std::max(f.y - 3, 0) / th, y1 = std::min(f.y + f.h + 2, h - 1) / th;
+      bool mixed = false;
+      for (int32_t y = y0; y <= y1; ++y)
+        for (int32_t x = x0; x <= x1; ++x)
+          mixed = mixed || tiles[y * tx + x] != tiles[y0 * tx + x0];
+      assert(mixed);
+      for (int32_t y = f.y; y < f.y + f.h; ++y)
+        for (int32_t x = f.x; x < f.x + f.w; ++x)
+          zone[size_t(y) * w + x] |= uint8_t(1u << f.zone);
+    }
+    auto covered = [&](int32_t x, int32_t y, uint8_t a, uint8_t b) {
+      if (x >= w || y >= h) return;
+      // Lines of the other seam may cross at corners.
+      assert(zone[size_t(y) * w + x] & (a && b ? 2u : 1u));
+      ++seams;
+    };
+    for (int32_t y = 0; y < ty; ++y)
+      for (int32_t x = 0; x < tx; ++x)
+      {
+        const uint8_t a = tiles[y * tx + x];
+        if (x + 1 < tx && eye(x) == eye(x + 1) && a != tiles[y * tx + x + 1])
+          for (int32_t p = y * th; p < (y + 1) * th; ++p)
+            covered((x + 1) * tw, p, a, tiles[y * tx + x + 1]);
+        if (y + 1 < ty && a != tiles[(y + 1) * tx + x])
+          for (int32_t p = x * tw; p < (x + 1) * tw; ++p)
+            covered(p, (y + 1) * th, a, tiles[(y + 1) * tx + x]);
+      }
+  }
+  // Uniform maps have nothing to outline.
+  assert(seams ? !result.frame.empty() : result.frame.empty());
+}
+
 struct Gate
 {
   std::mutex mutex;
@@ -123,7 +185,24 @@ int main()
         r.fx={0.13f,0.91f};r.fy={0.77f,0.22f};r.coarse=coarse;
         r.fullArea=area;r.midArea=area<0.0f ? -1.0f:std::max(65.0f,area);
         checkPixels(r);
+        checkFrame(r);
       }
+  {
+    // Both seams of a realistic eye target are outlined, in both layouts.
+    for (uint32_t layers : {1u,2u})
+    {
+      auto r=request(); r.shape={layers==1u ? 4096u:2048u,2048u,layers,97u,1u};
+      r.texel={16u,16u};r.fx={0.4f,0.6f};r.fy={0.45f,0.55f};r.coarse=10u;
+      r.fullArea=20.0f;r.midArea=45.0f;r.frame=3u;
+      GazeMap map;
+      generateGazeMap(r,map);
+      size_t zones[2]={},layerCount[2]={};
+      for (const auto &f : map.frame) {++zones[f.zone];++layerCount[f.layer];}
+      assert(zones[0] && zones[1] && layerCount[0] && (layers==1u || layerCount[1]));
+      assert(map.frame.size()<4096u);
+      checkFrame(r);
+    }
+  }
   {
     // Thread startup and destruction with no submitted job.
     GazeMapWorker<> idle;
