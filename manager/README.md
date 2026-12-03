@@ -10,8 +10,9 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   `d3d11.dll` and `dxgi.dll` are kept in `.dfr-backup/` beside them. A Proton
   owned by root (e.g. `proton-cachyos` from pacman) is changed through
   `pkexec`.
-- **DFR settings** – the areas, the outer shading rate, the debug overlays and
-  the gaze corrections. Changes are written to the live settings file
+- **DFR settings** – the areas, the outer shading rate, the debug overlays,
+  the gaze corrections, and whether to shade the whole image at the outer rate
+  while there is no gaze (headset off). Changes are written to the live settings file
   (`/dev/shm/vrchat_dfr_config`), and the patched DXVK is told to reload it
   through the shared gaze file, so a running game follows them at once. The manager keeps
   the values itself and rewrites the file at startup, as `/dev/shm` is emptied

@@ -178,6 +178,8 @@ remove or truncate it while a reader is running.
 | `DXVK_GAZE_FRAME=1` | Outline the seams between shading-rate areas: green around the full-rate area, orange around the 2×2 area. Follows the displayed VRS image tile by tile. A value above 1 sets the line thickness in pixels (default 3) |
 | `DXVK_GAZE_SWAP_EYES=1` | Swap per-eye gaze data |
 | `DXVK_GAZE_GAIN_Y` | Scale vertical gaze offset around center |
+| `DXVK_GAZE_IDLE=1` | While a running gaze writer reports no gaze (headset off the head, tracking lost), shade the whole image at the `COARSE` rate instead of at full rate. A writer that has stopped still means full rate |
+| `DXVK_GAZE_IDLE_DELAY` | Seconds without gaze before `IDLE` takes effect (default 2), so a blink does not coarsen the image. Gaze coming back restores the areas at once |
 | `DXVK_GAZE_FLIPX_L/R`, `FLIPY_L/R` | Force per-eye X/Y flip |
 | `DXVK_GAZE_FAKE=x/y/circle/fixed/grid` | Synthetic gaze modes |
 | `DXVK_GAZE_SIZE=WxH`, `SAMPLES` | Force size / sample count |
@@ -214,7 +216,8 @@ that is missing from the file, or the whole file being removed, falls back to
 the launch option.
 
 Live settings: `FULL_AREA`, `MID_AREA`, `R1`, `R2`, `COARSE`, `FRAME`, `DOT`,
-`DOT_RADIUS`, `FLIP_Y`, `SWAP_EYES`, `GAIN_Y`, `FLIPX_L/R` and `FLIPY_L/R`.
+`DOT_RADIUS`, `FLIP_Y`, `SWAP_EYES`, `GAIN_Y`, `FLIPX_L/R`, `FLIPY_L/R`,
+`IDLE` and `IDLE_DELAY`.
 Everything else (`VRS`, `FMT`, `SAMPLES`, `SIZE`, `FAKE`, `DEBUG`, `FILE`) is
 read once at startup and ignored in the file.
 

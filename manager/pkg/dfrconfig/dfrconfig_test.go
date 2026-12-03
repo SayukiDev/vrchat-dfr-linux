@@ -10,6 +10,7 @@ import (
 func TestRoundTrip(t *testing.T) {
 	s := New()
 	s.FullArea, s.MidArea, s.Coarse, s.Frame, s.Dot, s.SwapEyes, s.GainY = 30, 55, Coarse4x4, 4, true, true, 1.25
+	s.Idle, s.IdleDelay = true, 3.5
 	if got := Parse(Settings{}, s.Text()); got != s {
 		t.Fatalf("round trip:\n got %+v\nwant %+v", got, s)
 	}

@@ -53,6 +53,11 @@ int main()
     assert(s.frame == 5u && s.coarse == 6u && s.swapEyes && s.forceFlipY[0] == 1);
     parseGazeSettings(s, "DXVK_GAZE_FRAME=1000\nDXVK_GAZE_R1=0.06\nDXVK_GAZE_R2=0.12\nDXVK_GAZE_FLIP_Y=0");
     assert(s.frame == 64u && s.r1 == 0.06f && s.r2 == 0.12f && !s.flipY);
+    assert(!s.idle && s.idleDelay == 2.0f);
+    parseGazeSettings(s, "DXVK_GAZE_IDLE=1\nDXVK_GAZE_IDLE_DELAY=0.5");
+    assert(s.idle && s.idleDelay == 0.5f);
+    parseGazeSettings(s, "DXVK_GAZE_IDLE=0\nDXVK_GAZE_IDLE_DELAY=-3");
+    assert(!s.idle && s.idleDelay == 0.0f);
     // Empty input and lines without a value change nothing.
     const GazeSettings before = s;
     parseGazeSettings(s, "");

@@ -300,7 +300,7 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.ConfigErr)
 	} else {
 		banner(c, t, bannerInfo, "変更はすぐゲームに反映されます",
-			"起動中の VRChat は 0.5 秒以内に新しい値を読み込みます。再起動は要りません。SteamVR のダッシュボードからも変更できます。")
+			"起動中の VRChat はすぐに新しい値を読み込みます。再起動は要りません。SteamVR のダッシュボードからも変更できます。")
 	}
 
 	card(c, t, iconTune, "解像度の範囲", "片目の画像に対する割合です。視線を中心に、内側ほど細かく描きます。", func() {
@@ -354,6 +354,18 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		})
 		if d.Dot {
 			a.slider(c, &a.dotRadius, 4, 80, "ドットの大きさ", "%.0f px", func() { d.DotRadius = int(a.dotRadius) })
+		}
+	})
+
+	card(c, t, iconHeadset, "視線がないとき", "ヘッドセットを外している間などの描画です。", func() {
+		settingRow(c, t, "全体の解像度を下げる", "視線が届かない状態が続くと、画面全体を外周のシェーディングレートで描きます。視線の書き込み元が止まっているときは下げません。", func() {
+			if toggle(c, t, &d.Idle) {
+				a.apply(c)
+			}
+		})
+		if d.Idle {
+			a.slider(c, &a.idleDelay, 0.5, 10, "下げるまでの時間", "%.1f 秒", func() { d.IdleDelay = a.idleDelay })
+			meta(c, t, "まばたきや一瞬の見失いでは下がらないよう、少し待ってから切り替えます。視線が戻るとすぐ元に戻ります。")
 		}
 	})
 

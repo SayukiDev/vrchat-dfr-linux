@@ -124,6 +124,17 @@ displayed slot's segments at the end of the pass with `vkCmdClearAttachments`,
 in both the side-by-side and the two-layer layout. No segments are generated
 when the option is off.
 
+## Idle rate
+
+Without valid gaze DXVK normally removes the attachment and renders at full
+rate. With `DXVK_GAZE_IDLE=1` the worker instead builds a map with both areas
+at zero, so every tile has the outer rate, once a writer that is still
+publishing (its sequence moves) has reported no gaze for
+`DXVK_GAZE_IDLE_DELAY` seconds. Until the delay has passed, and whenever the
+writer's heartbeat has stopped, the behaviour is the old one: a crashed bridge
+must not leave the game coarse. The map has no seams, so no frame is drawn,
+and its dot position is off the image. Valid gaze ends it on the next request.
+
 ## Live settings
 
 `dxvk-gaze-map` also reads the settings file (`DXVK_GAZE_CONFIG`, default

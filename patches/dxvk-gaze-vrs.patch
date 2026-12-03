@@ -302,10 +302,10 @@ index 00000000..f5407168
 +}
 diff --git a/src/dxvk/dxvk_gaze_config.h b/src/dxvk/dxvk_gaze_config.h
 new file mode 100644
-index 00000000..fd5ebfc0
+index 00000000..18c10f6f
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_config.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,106 @@
 +#pragma once
 +
 +#include <cstdint>
@@ -330,6 +330,11 @@ index 00000000..fd5ebfc0
 +    bool flipY = false, swapEyes = false;
 +    float gainY = 1.0f;
 +    int forceFlipX[2] = {-1, -1}, forceFlipY[2] = {-1, -1};
++    // With a live gaze writer that has had no gaze for idleDelay seconds
++    // (headset off the head, tracking lost), shade the whole image at the
++    // outer rate instead of at full rate.
++    bool idle = false;
++    float idleDelay = 2.0f;
 +  };
 +
 +  // Applies one variable. Returns false for names that are not live settings;
@@ -365,6 +370,8 @@ index 00000000..fd5ebfc0
 +    if (name == "FLIP_Y") return assign(s.flipY, on);
 +    if (name == "SWAP_EYES") return assign(s.swapEyes, on);
 +    if (name == "GAIN_Y") return assign(s.gainY, number);
++    if (name == "IDLE") return assign(s.idle, on);
++    if (name == "IDLE_DELAY") return assign(s.idleDelay, number < 0.0f ? 0.0f : number);
 +    if (name == "FLIPX_L") return assign(s.forceFlipX[0], int(on));
 +    if (name == "FLIPX_R") return assign(s.forceFlipX[1], int(on));
 +    if (name == "FLIPY_L") return assign(s.forceFlipY[0], int(on));
@@ -378,7 +385,8 @@ index 00000000..fd5ebfc0
 +      "DXVK_GAZE_R1", "DXVK_GAZE_R2", "DXVK_GAZE_FULL_AREA", "DXVK_GAZE_MID_AREA",
 +      "DXVK_GAZE_MAXRATE", "DXVK_GAZE_COARSE", "DXVK_GAZE_FRAME", "DXVK_GAZE_DOT",
 +      "DXVK_GAZE_DOT_RADIUS", "DXVK_GAZE_FLIP_Y", "DXVK_GAZE_SWAP_EYES", "DXVK_GAZE_GAIN_Y",
-+      "DXVK_GAZE_FLIPX_L", "DXVK_GAZE_FLIPX_R", "DXVK_GAZE_FLIPY_L", "DXVK_GAZE_FLIPY_R"};
++      "DXVK_GAZE_FLIPX_L", "DXVK_GAZE_FLIPX_R", "DXVK_GAZE_FLIPY_L", "DXVK_GAZE_FLIPY_R",
++      "DXVK_GAZE_IDLE", "DXVK_GAZE_IDLE_DELAY"};
 +
 +  // Parses KEY=VALUE lines. '#' starts a comment line, "export " and blanks
 +  // around names and values are ignored, as are variables that are not live.
@@ -813,10 +821,10 @@ index 00000000..46707bcc
 +} // namespace gaze_bridge
 diff --git a/src/dxvk/dxvk_gaze_source.cpp b/src/dxvk/dxvk_gaze_source.cpp
 new file mode 100644
-index 00000000..b0365370
+index 00000000..891bb12a
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_source.cpp
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,359 @@
 +#include "dxvk_gaze_source.h"
 +#include "../util/log/log.h"
 +#include "../util/util_env.h"
@@ -973,6 +981,7 @@ index 00000000..b0365370
 +
 +  bool DxvkGazeSource::readGaze(Gaze &g)
 +  {
++    m_writerAlive = false;
 +    if (!m_shm)
 +      openSource();
 +    if (!m_shm)
@@ -981,8 +990,11 @@ index 00000000..b0365370
 +    const auto now = std::chrono::steady_clock::now();
 +    gaze_bridge::Sample sample;
 +    uint32_t sequence = 0;
-+    if (gaze_bridge::snapshot(m_shm, sample, sequence)
-+        && m_sourceFreshness.observe(sequence, now) && sample.valid)
++    // A writer that keeps publishing without gaze is alive: that is told
++    // apart from one that is gone, for the idle rate.
++    if (gaze_bridge::snapshot(m_shm, sample, sequence))
++      m_writerAlive = m_sourceFreshness.observe(sequence, now);
++    if (m_writerAlive && sample.valid)
 +    {
 +      for (uint32_t eye = 0; eye < 2; eye++)
 +      {
@@ -1050,12 +1062,43 @@ index 00000000..b0365370
 +        m_loggedNoGaze = true;
 +        Logger::info("GazeVRS: candidate pass but no valid gaze data");
 +      }
++      // Nobody is looking: the whole image at the outer rate. Only with a
++      // writer that is alive, so a crashed bridge still means full rate,
++      // and only after a delay, so a blink does not coarsen the image.
++      if (m_settings.idle && m_writerAlive)
++      {
++        if (!m_idle)
++        {
++          m_idle = true;
++          m_idleSince = now;
++        }
++        if (std::chrono::duration<float>(now - m_idleSince).count() >= m_settings.idleDelay)
++        {
++          GazeMapRequest request = pass;
++          // No area is nearer than a radius of zero: every tile is outer.
++          request.fullArea = request.midArea = 0.0f;
++          request.fx = request.fy = {0.5f, 0.5f};
++          request.center = {};
++          // Off the image, so no gaze dot is drawn.
++          request.dotCenter = {-1000000, -1000000, -1000000, -1000000};
++          request.flags = 0u;
++          if (m_lastValid && request.sameMap(m_lastRequest)) return false;
++          generateGazeMap(request, result);
++          m_lastRequest = request;
++          m_lastValid = true;
++          return true;
++        }
++      }
++      else
++        m_idle = false;
 +      if (!m_lastValid) return false;
 +      m_lastValid = false;
 +      result.valid = false;
 +      result.request = pass;
 +      return true;
 +    }
++
++    m_idle = false;
 +
 +    for (uint32_t e = 0; e < 2u; e++)
 +    {
@@ -1143,10 +1186,10 @@ index 00000000..b0365370
 +}
 diff --git a/src/dxvk/dxvk_gaze_source.h b/src/dxvk/dxvk_gaze_source.h
 new file mode 100644
-index 00000000..b607d5a6
+index 00000000..a36af458
 --- /dev/null
 +++ b/src/dxvk/dxvk_gaze_source.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,69 @@
 +#pragma once
 +
 +#include "dxvk_gaze_config.h"
@@ -1188,6 +1231,10 @@ index 00000000..b607d5a6
 +    const GazeShm *m_shm = nullptr;
 +    std::chrono::steady_clock::time_point m_nextOpen = {};
 +    gaze_bridge::Freshness m_sourceFreshness;
++    // Whether the last look at the gaze file found a writer publishing,
++    // with or without gaze; and since when it has had none, for the idle rate.
++    bool m_writerAlive = false, m_idle = false;
++    std::chrono::steady_clock::time_point m_idleSince = {};
 +    bool m_debug = false;
 +    float m_fixedY = 0.25f;
 +    // Environment defaults, and those overridden by the live config file.

@@ -40,11 +40,22 @@ type Settings struct {
 	SwapEyes  bool `json:"swap_eyes"`
 	// GainY scales the vertical gaze offset around the center.
 	GainY float64 `json:"gain_y"`
+	// Idle shades the whole image at the outer rate while a live gaze
+	// writer has had no gaze for IdleDelay seconds: the headset is off.
+	Idle      bool    `json:"idle"`
+	IdleDelay float64 `json:"idle_delay"`
 }
+
+// The wait before the idle rate: long enough for a blink to pass.
+const (
+	IdleDelayDefault = 2.0
+	IdleDelayMax     = 30.0
+)
 
 // New returns the settings tested with VRChat.
 func New() Settings {
-	return Settings{FullArea: 45, MidArea: 65, Coarse: CoarseAuto, DotRadius: 24, FlipY: true, GainY: 1}
+	return Settings{FullArea: 45, MidArea: 65, Coarse: CoarseAuto, DotRadius: 24, FlipY: true, GainY: 1,
+		IdleDelay: IdleDelayDefault}
 }
 
 // Normalize brings the settings into what DXVK takes: the areas in order
@@ -63,6 +74,11 @@ func (s *Settings) Normalize() {
 		s.GainY = 1
 	}
 	s.GainY = min(max(s.GainY, 0.2), 3)
+	// Settings from before there was a delay have none.
+	if s.IdleDelay <= 0 {
+		s.IdleDelay = IdleDelayDefault
+	}
+	s.IdleDelay = min(s.IdleDelay, IdleDelayMax)
 }
 
 func flag(on bool) string {
@@ -92,6 +108,8 @@ func (s Settings) Lines() []string {
 		"DXVK_GAZE_FLIP_Y=" + flag(s.FlipY),
 		"DXVK_GAZE_SWAP_EYES=" + flag(s.SwapEyes),
 		"DXVK_GAZE_GAIN_Y=" + num(s.GainY),
+		"DXVK_GAZE_IDLE=" + flag(s.Idle),
+		"DXVK_GAZE_IDLE_DELAY=" + num(s.IdleDelay),
 	}
 }
 
@@ -135,6 +153,10 @@ func Parse(base Settings, text string) Settings {
 			s.SwapEyes = value == "1"
 		case "GAIN_Y":
 			s.GainY = f
+		case "IDLE":
+			s.Idle = value == "1"
+		case "IDLE_DELAY":
+			s.IdleDelay = f
 		}
 	}
 	s.Normalize()
