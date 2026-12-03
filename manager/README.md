@@ -66,7 +66,7 @@ Screenshots of every page are written by the tests with
 Built and covered by automated tests (Proton install/restore on a made-up
 tree, the settings file, every page, the panel's keys). The dashboard panel and
 gaze from SteamVR have been used on SteamVR for Linux with Steam Link and a
-Pico 4 Pro, and with a Galaxy XR. The administrator (`pkexec`) path still needs a live check.
+Pico 4 Pro or a Galaxy XR. The administrator (`pkexec`) path still needs a live check.
 
 The patched DXVK does nothing without `DXVK_GAZE_VRS=1`. Put the generated
 launch options on the game, or, for a Proton kept for this purpose, a

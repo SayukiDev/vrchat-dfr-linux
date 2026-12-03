@@ -18,8 +18,8 @@ WiVRn's gaze-export patch and changes to xrizer are not required.
 The original WiVRn-export transport was tested on the hardware above. The
 OpenXR bridge has build and automated test coverage; live HMD / VRChat
 validation is still pending. The SteamVR route has been used with VRChat on
-SteamVR for Linux with a Pico 4 Pro (through Steam Link) and a Galaxy XR, and
-on nothing else.
+SteamVR for Linux through Steam Link with a Pico 4 Pro and a Galaxy XR, and on
+nothing else.
 
 VRChat issues several passes of similar size, so VRS has to be restricted
 to the RGBA16F scene pass (`fmt=97`) with a Y flip - otherwise you get
@@ -117,8 +117,8 @@ Things to know about this route:
   SteamVR; the manager shows an error while the file is held.
 - **SteamVR only.** xrizer and OpenComposite do not implement the call, so on
   WiVRn / Monado use the bridge. Which headsets SteamVR answers for is up to
-  SteamVR and its driver; only a Pico 4 Pro (through Steam Link) and a Galaxy
-  XR were tried.
+  SteamVR and its driver; only Steam Link with a Pico 4 Pro and a Galaxy XR
+  was tried.
 - **It is SteamVR's foveation center, not a gaze ray.** The value is what
   SteamVR computes per eye, in normalized device coordinates; the bridge's
   `--distance` and projection do not apply. `DXVK_GAZE_FLIP_Y=1` was still

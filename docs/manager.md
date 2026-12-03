@@ -122,6 +122,6 @@ window, the panel's keys, the gaze file writer against the reader and the
 mapping of foveation centers. `GUI_SNAPSHOT_DIR=<dir>` writes a PNG per page.
 
 The dashboard panel and gaze from SteamVR have been used on SteamVR for Linux
-with Steam Link and a Pico 4 Pro, and with a Galaxy XR. The call gives no gaze while the headset is
+with Steam Link and a Pico 4 Pro or a Galaxy XR. The call gives no gaze while the headset is
 in standby; `dfr-manager -gaze-probe` prints what it gives for three seconds.
 Not yet checked: the `pkexec` path.
