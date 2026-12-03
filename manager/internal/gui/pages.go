@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"dfrmanager/internal/state"
+	"dfrmanager/options"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
 
@@ -30,9 +31,9 @@ func gazeText(s state.Snapshot) string {
 	case state.GazeTracking:
 		return fmt.Sprintf("取得中  左 (%.2f, %.2f)  右 (%.2f, %.2f)", s.GazeU[0], s.GazeV[0], s.GazeU[1], s.GazeV[1])
 	case state.GazeInvalid:
-		return "ブリッジは動作中ですが、有効な視線がありません"
+		return "書き込み元は動作中ですが、有効な視線がありません"
 	case state.GazeStale:
-		return "視線ファイルが更新されていません (ブリッジ停止)"
+		return "視線ファイルが更新されていません (書き込み元が停止)"
 	}
 	return "視線ファイルがありません"
 }
@@ -63,6 +64,8 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	case a.scanned && patched == 0:
 		banner(c, t, bannerWarning, "パッチ版 DXVK が入っていません",
 			"「インストール」で、VRChat に使う Proton にパッチ版 DXVK を入れてください。")
+	case a.opt.GazeSource == options.SourceSteamVR && snap.Gaze != state.GazeTracking:
+		a.steamGazeBanner(c, t, snap)
 	case snap.Gaze == state.GazeMissing || snap.Gaze == state.GazeStale:
 		banner(c, t, bannerWarning, "視線ブリッジが動いていません",
 			"「視線ブリッジ」で起動してください。視線が届くまで、ゲームは全画面をフル解像度で描きます。")
@@ -372,9 +375,16 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 // bridgePage runs the process that publishes gaze.
 func (a *App) bridgePage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	b := &a.opt.Bridge
-	a.header(c, t, func() { a.bridgeButtons(c) })
+	steam := a.opt.GazeSource == options.SourceSteamVR
+	a.header(c, t, func() {
+		if !steam {
+			a.bridgeButtons(c)
+		}
+	})
 
 	switch {
+	case steam:
+		a.steamGazeBanner(c, t, snap)
 	case snap.BridgeErr != "":
 		banner(c, t, bannerError, "ブリッジが終了しました", snap.BridgeErr+"  下の出力を確認してください。")
 	case snap.Gaze == state.GazeTracking:
@@ -390,6 +400,27 @@ func (a *App) bridgePage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		meta(c, t, "状態: "+gazeText(snap))
 		meta(c, t, "視線ファイル: "+a.opt.GazePath)
 	})
+
+	card(c, t, iconTune, "視線の取得元", "視線ファイルに書き込むのはどちらか一方です。", func() {
+		before := a.sourceIdx
+		segmented(c, t, &a.sourceIdx, "OpenXR ブリッジ", "SteamVR")
+		if a.sourceIdx != before {
+			a.opt.GazeSource = sources[a.sourceIdx]
+			// The file has one writer: the bridge lets it go first.
+			if a.opt.GazeSource == options.SourceSteamVR && a.StopBridge != nil {
+				a.StopBridge()
+			}
+			a.apply(c)
+		}
+		if steam {
+			meta(c, t, "SteamVR をランタイムに使うとき (Steam Link など) 向けです。マネージャーが SteamVR から左右の目の注視点を直接読み、ブリッジは使いません。SteamVR 側で、アイトラッキングをほかのアプリと共有する設定を有効にしてください。")
+		} else {
+			meta(c, t, "WiVRn / Monado など OpenXR ランタイム向けです。openxr-gaze-bridge が視線を読みます。")
+		}
+	})
+	if steam {
+		return
+	}
 
 	card(c, t, iconEngine, "実行ファイル", "openxr-gaze-bridge の場所です。scripts/build-openxr-bridge.sh でビルドすると dist/gaze にできます。", func() {
 		a.pathField(c, t, &a.bridgePath, "ブリッジの場所", PickFile)
@@ -430,6 +461,22 @@ func (a *App) bridgePage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	})
 }
 
+// steamGazeBanner says how reading gaze from SteamVR goes.
+func (a *App) steamGazeBanner(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+	switch {
+	case snap.Direct == state.DirectError:
+		banner(c, t, bannerError, "視線ファイルに書き込めません", snap.DirectErr)
+	case snap.VR != state.VRConnected:
+		banner(c, t, bannerWarning, "SteamVR に接続していません",
+			"SteamVR が起動すると接続し、視線の書き込みを始めます。状態: "+vrText(snap))
+	case snap.Direct == state.DirectTracking:
+		banner(c, t, bannerSuccess, "視線が届いています", gazeText(snap))
+	default:
+		banner(c, t, bannerInfo, "SteamVR から視線が届いていません",
+			"ヘッドセットのアイトラッキングと、SteamVR (Steam Link) の「アイトラッキングをほかのアプリと共有する」設定を確認してください。それまでゲームは全画面をフル解像度で描きます。")
+	}
+}
+
 // overlayPage sets up the panel in SteamVR's dashboard.
 func (a *App) overlayPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	o := &a.opt.Overlay
@@ -445,6 +492,8 @@ func (a *App) overlayPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 				a.apply(c)
 			}
 		})
+		a.slider(c, &a.panelWidth, options.OverlayWidthMin, options.OverlayWidthMax, "パネルの幅", "%.1f m", func() { o.Width = a.panelWidth })
+		meta(c, t, "ダッシュボードに出るパネルの大きさです。開いたまま変えられます。")
 	})
 }
 

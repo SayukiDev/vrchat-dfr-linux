@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -174,7 +175,7 @@ func (a *App) ready() {
 
 	a.openMain()
 	a.keepInTray()
-	if a.opt.Bridge.AutoStart {
+	if a.opt.Bridge.AutoStart && a.opt.GazeSource == options.SourceBridge {
 		if err := a.startBridge(); err != nil {
 			slog.Warn("ブリッジを起動できません", "err", err)
 			a.st.Update(func(s *state.Snapshot) { s.BridgeErr = err.Error() })
@@ -272,6 +273,10 @@ func (a *App) changedInVR(s dfrconfig.Settings) {
 
 // startBridge runs the bridge as the settings say.
 func (a *App) startBridge() error {
+	if a.opt.GazeSource != options.SourceBridge {
+		// The gaze file has one writer.
+		return errors.New("視線の取得元が SteamVR になっています")
+	}
 	b := a.opt.Bridge
 	var args []string
 	if a.opt.GazePath != gazeshm.DefaultPath {

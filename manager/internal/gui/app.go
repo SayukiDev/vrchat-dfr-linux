@@ -132,7 +132,11 @@ type App struct {
 	fullArea, midArea, frame, dotRadius, gainY float64
 	fixation                                   float64
 	themeIdx                                   int
-	frameOn                                    bool
+	// panelWidth is the dashboard panel's width shown, in meters.
+	panelWidth float64
+	// sourceIdx is the gaze source shown as chosen, an index of sources.
+	sourceIdx int
+	frameOn   bool
 	// lastDFR is the settings the drafts were filled from: changed in VR,
 	// they are filled again.
 	lastDFR dfrconfig.Settings
@@ -177,6 +181,8 @@ func (a *App) Invalidate() {
 
 var themes = []string{options.ThemeSystem, options.ThemeLight, options.ThemeDark}
 
+var sources = []string{options.SourceBridge, options.SourceSteamVR}
+
 func indexOf(list []string, v string) int {
 	for i, s := range list {
 		if s == v {
@@ -207,7 +213,9 @@ func (a *App) loadDrafts() {
 	a.dllSource, a.bridgePath = o.DLLSource, o.Bridge.Path
 	a.configPath, a.gazePath = o.ConfigPath, o.GazePath
 	a.fixation = o.Bridge.Distance
+	a.panelWidth = o.Overlay.Width
 	a.themeIdx = indexOf(themes, o.Appearance.Theme)
+	a.sourceIdx = indexOf(sources, o.GazeSource)
 }
 
 // Dark reports whether the window shows in its dark appearance.

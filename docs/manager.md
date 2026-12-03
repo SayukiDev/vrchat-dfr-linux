@@ -1,8 +1,9 @@
 # DFR Manager architecture
 
 The manager is a convenience around the pieces described in
-[architecture](architecture.md). It adds no new path for gaze: the bridge still
-writes the shared gaze file and DXVK still reads it. What the manager owns is
+[architecture](architecture.md). By default it adds no new path for gaze: the
+bridge writes the shared gaze file and DXVK reads it. Optionally the manager
+writes that file itself from SteamVR (see below). What the manager owns is
 the **live settings file**, the **install state of Proton** and the lifetime of
 the **bridge process**.
 
@@ -10,7 +11,8 @@ the **bridge process**.
       |-- pkg/proton     --> <Proton>/files/lib/wine/dxvk/x86_64-windows/{d3d11,dxgi}.dll
       |-- pkg/dfrconfig  --> /dev/shm/vrchat_dfr_config   (read by DXVK every 500 ms)
       |-- pkg/bridge     --> openxr-gaze-bridge (child process)
-      |-- pkg/gazeshm    <-- /dev/shm/vrchat_dfr_gaze     (read only, to show status)
+      |-- pkg/gazeshm    <-- /dev/shm/vrchat_dfr_gaze     (read to show status;
+      |                                                    written with SteamVR as the source)
       `-- internal/overlay --> SteamVR dashboard tab
 
 ## Install
@@ -65,6 +67,27 @@ The bridge is a child process started with `--file`, `--distance` and
 the bridge marks its output invalid; DXVK then renders at full rate. A bridge
 started elsewhere shows as gaze arriving while the manager's own is stopped.
 
+## Gaze from SteamVR
+
+With the gaze source set to "SteamVR", the manager takes the bridge's place as
+the writer of the gaze file. This is for SteamVR as the runtime (for example
+Steam Link with an eye-tracking headset); xrizer does not implement the call,
+and without SteamVR running there is no session and nothing is written.
+
+In its OpenVR session the manager calls
+`IVRSystem::GetEyeTrackedFoveationCenter` every 4 ms. The left and right
+centers come in normalized device coordinates and are mapped to the file's
+image coordinates as `u = (x + 1) / 2`, `v = (1 - y) / 2`, held at the edges.
+No projection or fixation distance is involved, unlike the bridge. When the
+call reports no gaze (no eye tracking, or its sharing turned off in SteamVR)
+an invalid packet is still written as a heartbeat, and DXVK renders at full
+rate.
+
+The file format, flags and exclusive `flock` are the bridge's, so the two can
+never write at once: choosing SteamVR stops the manager's bridge, and a bridge
+started elsewhere shows as an error until it lets the file go. The session is
+kept for gaze even with the dashboard panel turned off.
+
 ## SteamVR dashboard panel
 
 The panel is a dashboard overlay (`CreateDashboardOverlay`), not a world-space
@@ -73,8 +96,12 @@ own laser at it, so it never takes the controllers from the game. The manager
 checks that SteamVR is up before connecting as an overlay application and
 never starts it; failures back off (3 s, 10 s, 30 s).
 
+SteamVR makes an overlay one meter wide unless told otherwise, which is small
+at the dashboard's distance: the width is a setting (2.5 m by default, 1 to
+5 m) and follows the slider while the dashboard is open.
+
 The view is the same toolkit as the window, drawn off screen at 800x450 units
-and 1.5 pixels per unit, and uploaded as a shared GL texture (raw pixels as a
+and 2 pixels per unit, and uploaded as a shared GL texture (raw pixels as a
 fallback) only when its bytes changed. Laser events arrive as mouse events in
 GL space, with Y from the bottom, and are flipped for the view. A change made
 there is handed to the main thread, saved, written to the settings file and
@@ -87,7 +114,10 @@ shown in the window. Seed color and dark/light follow the window.
 `go test ./...` in `manager/` covers install, update, restore, a Proton update
 in between, refusals (unpatched source, foreign target, missing backup), zip
 sources, the settings file round trip and launch options, every page of the
-window and the panel's keys. `GUI_SNAPSHOT_DIR=<dir>` writes a PNG per page.
+window, the panel's keys, the gaze file writer against the reader and the
+mapping of foveation centers. `GUI_SNAPSHOT_DIR=<dir>` writes a PNG per page.
 
-Not yet checked on hardware: the dashboard session in a headset (including
-the Y direction of laser events) and the `pkexec` path.
+The dashboard panel and gaze from SteamVR have been used on SteamVR for Linux
+with Steam Link and a Pico 4 Pro. The call gives no gaze while the headset is
+in standby; `dfr-manager -gaze-probe` prints what it gives for three seconds.
+Not yet checked: the `pkexec` path.

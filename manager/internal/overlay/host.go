@@ -34,8 +34,10 @@ const (
 	keyBuzz = 35 * time.Millisecond
 )
 
-// Host shows the panel in SteamVR's dashboard. It connects when SteamVR is
-// up, keeps trying while it is not, and follows the settings as they change.
+// Host is the manager's session with SteamVR: it shows the panel in the
+// dashboard and, when gaze is to come from SteamVR, writes the gaze file.
+// It connects when SteamVR is up, keeps trying while it is not, and follows
+// the settings as they change.
 type Host struct {
 	st *state.Store
 
@@ -48,17 +50,26 @@ type Host struct {
 
 	mu      sync.Mutex
 	enabled bool
-	dfr     dfrconfig.Settings
+	// gaze is whether to write the gaze SteamVR has to gazePath.
+	gaze     bool
+	gazePath string
+	// width is the panel's width in the dashboard, in meters.
+	width float32
+	dfr   dfrconfig.Settings
 	// dirty says something the panel shows changed.
 	dirty atomic.Bool
 }
 
 func NewHost(opt *options.Options, st *state.Store) *Host {
-	h := &Host{st: st, enabled: opt.Overlay.Enabled, dfr: opt.DFR}
+	h := &Host{st: st, enabled: opt.Overlay.Enabled, dfr: opt.DFR,
+		gaze: opt.GazeSource == options.SourceSteamVR, gazePath: opt.GazePath,
+		width: float32(opt.Overlay.Width)}
 	opt.AddHook(func(o *options.Options) error {
 		h.mu.Lock()
 		redraw := h.dfr != o.DFR
 		h.enabled, h.dfr = o.Overlay.Enabled, o.DFR
+		h.gaze, h.gazePath = o.GazeSource == options.SourceSteamVR, o.GazePath
+		h.width = float32(o.Overlay.Width)
 		h.mu.Unlock()
 		if redraw {
 			h.dirty.Store(true)
@@ -69,10 +80,23 @@ func NewHost(opt *options.Options, st *state.Store) *Host {
 	return h
 }
 
-func (h *Host) on() bool {
+// want is what the session is for: the panel, the gaze, and where the
+// gaze goes.
+func (h *Host) want() (panel, gaze bool, gazePath string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.enabled
+	return h.enabled, h.gaze, h.gazePath
+}
+
+func (h *Host) panelWidth() float32 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.width
+}
+
+func (h *Host) on() bool {
+	panel, gaze, _ := h.want()
+	return panel || gaze
 }
 
 // NewPanel makes the panel on the host's settings: the one shown in VR, or
@@ -142,7 +166,8 @@ func (h *Host) Run(ctx context.Context) {
 		err := <-done
 		switch {
 		case err == nil:
-			// Left on purpose: disabled, SteamVR quit, or ctx done.
+			// Left on purpose: disabled, the panel turned on or off, SteamVR
+			// quit, or ctx done.
 			fails = 0
 		case errors.Is(err, openvr.ErrNotRunning):
 			h.setVR(state.VRSearching, nil)
@@ -197,26 +222,39 @@ func (h *Host) session(ctx context.Context) error {
 	}
 	defer vr.Close()
 
-	// A tab of the dashboard: SteamVR places it, shows it with the
-	// dashboard and points its own laser at it, so the game keeps the
-	// controllers whenever the dashboard is closed.
-	ov, icon, err := vr.CreateDashboard(overlayKey, overlayName)
-	if err != nil {
-		return err
-	}
-	defer ov.Destroy()
+	// The panel is there for the whole session or not at all: turned on
+	// or off, the session starts over.
+	withPanel, _, _ := h.want()
+	var ov *openvr.Overlay
+	if withPanel {
+		// A tab of the dashboard: SteamVR places it, shows it with the
+		// dashboard and points its own laser at it, so the game keeps the
+		// controllers whenever the dashboard is closed.
+		var icon *openvr.Overlay
+		ov, icon, err = vr.CreateDashboard(overlayKey, overlayName)
+		if err != nil {
+			return err
+		}
+		defer ov.Destroy()
 
-	// Neither is worth the session: leaving right after connecting is what
-	// SteamVR takes badly, and an overlay that is really gone fails at its
-	// image, which ends the session anyway.
-	if err := ov.SetMouseInput(Width, Height); err != nil {
-		slog.Warn("オーバーレイの入力方法を設定できません", "err", err)
-	}
-	if pix, w, hh, ok := iconPixels(h.Icon); ok {
-		if err := icon.SetRaw(pix, w, hh); err != nil {
-			slog.Warn("ダッシュボードのアイコンを設定できません", "err", err)
+		// Neither is worth the session: leaving right after connecting is
+		// what SteamVR takes badly, and an overlay that is really gone
+		// fails at its image, which ends the session anyway.
+		if err := ov.SetMouseInput(Width, Height); err != nil {
+			slog.Warn("オーバーレイの入力方法を設定できません", "err", err)
+		}
+		if pix, w, hh, ok := iconPixels(h.Icon); ok {
+			if err := icon.SetRaw(pix, w, hh); err != nil {
+				slog.Warn("ダッシュボードのアイコンを設定できません", "err", err)
+			}
 		}
 	}
+
+	feed := &gazeFeed{st: h.st}
+	defer func() {
+		feed.close()
+		feed.set(state.DirectOff, "")
+	}()
 
 	panel := h.NewPanel()
 	tt := ui.NewTesterWith(panel.View, Width, Height, ui.TesterOptions{Dark: Dark()})
@@ -224,7 +262,7 @@ func (h *Host) session(ctx context.Context) error {
 
 	h.setVR(state.VRConnected, nil)
 	defer h.setVR(state.VRSearching, nil)
-	slog.Info("SteamVR に接続し、ダッシュボードにパネルを追加しました")
+	slog.Info("SteamVR に接続しました", "panel", withPanel)
 
 	var (
 		redraw    = true
@@ -237,6 +275,11 @@ func (h *Host) session(ctx context.Context) error {
 		// The texture the panel shows, or rawOnly when it cannot have one.
 		tex     *openvr.Texture
 		rawOnly bool
+		// nextPanel is when the panel is next looked at: gaze is written
+		// more often than the panel is drawn.
+		nextPanel = time.Now()
+		// width is the panel's width as SteamVR was last told.
+		width float32
 	)
 	defer func() {
 		if tex != nil {
@@ -246,9 +289,46 @@ func (h *Host) session(ctx context.Context) error {
 
 	for {
 		turn := time.Now()
-		if !h.on() {
+		panel, gaze, gazePath := h.want()
+		if !panel && !gaze {
 			h.setVR(state.VRDisabled, nil)
 			return nil
+		}
+		if panel != withPanel {
+			return nil
+		}
+
+		for {
+			ev, ok := vr.PollEvent()
+			if !ok {
+				break
+			}
+			if ev.Type == openvr.EventQuit {
+				return nil
+			}
+		}
+
+		feed.turn(vr, gaze, gazePath, turn)
+
+		next := turn.Add(hiddenInterval)
+		if gaze {
+			next = turn.Add(gazeInterval)
+		}
+		if ov == nil || turn.Before(nextPanel) {
+			if ov != nil && nextPanel.Before(next) {
+				next = nextPanel
+			}
+			if !sleep(ctx, time.Until(next)) {
+				return nil
+			}
+			continue
+		}
+
+		if w := h.panelWidth(); w != width {
+			width = w
+			if err := ov.SetWidthInMeters(w); err != nil {
+				slog.Warn("オーバーレイの大きさを設定できません", "err", err)
+			}
 		}
 		if h.dirty.Swap(false) {
 			redraw = true
@@ -262,16 +342,6 @@ func (h *Host) session(ctx context.Context) error {
 			dark = d
 			tt.SetDark(d)
 			redraw = true
-		}
-
-		for {
-			ev, ok := vr.PollEvent()
-			if !ok {
-				break
-			}
-			if ev.Type == openvr.EventQuit {
-				return nil
-			}
 		}
 
 		// SteamVR's laser, as the mouse of the view. Its positions are in
@@ -334,7 +404,11 @@ func (h *Host) session(ctx context.Context) error {
 			wait = hiddenInterval
 		}
 		// A turn is that long from its start, whatever its drawing took.
-		if !sleep(ctx, wait-time.Since(turn)) {
+		nextPanel = turn.Add(wait)
+		if nextPanel.Before(next) {
+			next = nextPanel
+		}
+		if !sleep(ctx, time.Until(next)) {
 			return nil
 		}
 	}

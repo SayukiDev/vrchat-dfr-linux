@@ -18,6 +18,11 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   by a reboot.
 - **Gaze bridge** – starts and stops `openxr-gaze-bridge`, shows its output and
   whether gaze is arriving in the shared file.
+- **Gaze from SteamVR** – with SteamVR as the runtime (Steam Link and the
+  like), the manager can read the eye-tracked foveation center of each eye
+  from SteamVR itself and write the shared gaze file, with no bridge. Choose
+  "SteamVR" as the gaze source on the gaze page, and turn on the sharing of
+  eye tracking with other apps in SteamVR.
 - **SteamVR dashboard panel** – the same live settings as a tab of the SteamVR
   dashboard, worked with SteamVR's laser. The manager connects when SteamVR is
   up and never starts it.
@@ -32,6 +37,7 @@ and the dashboard panel keep running.
 cd manager
 go run .                       # or: CGO_ENABLED=0 go build -o dfr-manager .
 go run . -overlay-preview      # also show the dashboard panel in a desktop window
+go run . -gaze-probe           # print what SteamVR gives as gaze for 3 seconds (wear the headset)
 go test ./...
 ```
 
@@ -58,9 +64,20 @@ Screenshots of every page are written by the tests with
 ## Status
 
 Built and covered by automated tests (Proton install/restore on a made-up
-tree, the settings file, every page, the panel's keys). Not yet exercised with
-a headset: the SteamVR dashboard session and the administrator (`pkexec`) path
-need a live check.
+tree, the settings file, every page, the panel's keys). The dashboard panel and
+gaze from SteamVR have been used on SteamVR for Linux with Steam Link and a
+Pico 4 Pro. The administrator (`pkexec`) path still needs a live check.
+
+The patched DXVK does nothing without `DXVK_GAZE_VRS=1`. Put the generated
+launch options on the game, or, for a Proton kept for this purpose, a
+`user_settings.py` in its folder:
+
+```python
+user_settings = {
+    "DXVK_GAZE_VRS": "1",
+    "DXVK_GAZE_FMT": "97",
+}
+```
 
 ## License
 
