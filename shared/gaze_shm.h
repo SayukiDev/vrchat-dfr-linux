@@ -8,12 +8,17 @@
 namespace gaze_bridge {
 // ABI v1: 64 bytes, little endian, 32-bit lock-free atomic words.
 // 0 magic, 1 version, 2 size, 3 sequence, 4 valid,
-// 5..6 left/right U, 7..8 left/right V (top = 0), 9..15 reserved.
+// 5..6 left/right U, 7..8 left/right V (top = 0), 9 settings revision,
+// 10..15 reserved.
+// Word 9 is not the gaze writer's: whoever changes the live settings file
+// stores a new value there, and the reader reloads the file when it differs
+// from the last one it saw. It is outside the sequence, one atomic word.
 struct alignas(4) SharedGaze { uint32_t words[16]; };
 static_assert(sizeof(SharedGaze) == 64);
 static_assert(__atomic_always_lock_free(sizeof(uint32_t), nullptr));
 constexpr uint32_t Magic = 0x325a4147; // "GAZ2"
 constexpr uint32_t Version = 1;
+constexpr unsigned ConfigWord = 9;
 struct Sample { bool valid = false; float u[2] = {0.5f, 0.5f}; float v[2] = {0.5f, 0.5f}; };
 inline uint32_t bits(float f) { uint32_t n; std::memcpy(&n, &f, 4); return n; }
 inline float value(uint32_t n) { float f; std::memcpy(&f, &n, 4); return f; }
@@ -31,9 +36,10 @@ inline void publish(SharedGaze* memory, const Sample& sample) {
     store(&memory->words[5 + eye], bits(sample.u[eye]));
     store(&memory->words[7 + eye], bits(sample.v[eye]));
   }
-  for (unsigned i = 9; i < 16; ++i) store(&memory->words[i], 0);
+  for (unsigned i = ConfigWord + 1; i < 16; ++i) store(&memory->words[i], 0);
   store(&memory->words[3], seq + 1u);
 }
+inline uint32_t configRevision(const SharedGaze* memory) { return load(&memory->words[ConfigWord]); }
 // Returns a coherent packet, including invalid packets (heartbeat).
 inline bool snapshot(const SharedGaze* memory, Sample& sample, uint32_t& sequence) {
   for (unsigned attempt = 0; attempt < 4; ++attempt) {

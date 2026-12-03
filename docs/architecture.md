@@ -126,8 +126,17 @@ when the option is off.
 
 ## Live settings
 
-`dxvk-gaze-map` also re-reads the settings file (`DXVK_GAZE_CONFIG`, default
-`Z:\dev\shm\vrchat_dfr_config`) every 500 ms after its first request. The
+`dxvk-gaze-map` also reads the settings file (`DXVK_GAZE_CONFIG`, default
+`Z:\dev\shm\vrchat_dfr_config`) at its first request, and again whenever
+the *settings revision* moves. The revision is word 9 of the shared gaze file:
+the worker already maps that file, so it costs one atomic load per map and the
+settings file is never polled. The word is outside the gaze packet's sequence
+and is not the gaze writer's, which leaves it alone; whoever rewrites the
+settings (DFR Manager, or `scripts/reload-gaze-config.sh` after an edit by
+hand) stores a new value, of any kind as long as it differs. The last revision
+seen outlives the mapping, so a gaze file opened again reloads the settings
+only if its revision is another one; while no gaze file can be mapped the
+worker retries the mapping every two seconds, as before. The
 file holds `NAME=value` lines with the environment variable names. When its
 contents change, the worker rebuilds the settings from the environment
 defaults plus the file, applies the gaze-transform settings itself and

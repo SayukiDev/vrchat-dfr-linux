@@ -1,17 +1,25 @@
-# WiVRn + DXVK Gaze-Driven VRS
+# WiVRn / SteamVR + DXVK Gaze-Driven VRS
 
-Experimental gaze-driven variable rate shading for VRChat over WiVRn(also works for any DXVK application).
-Tested on Arch with a Pico 4 Pro.
+Experimental gaze-driven variable rate shading for VRChat on Linux, over WiVRn
+or SteamVR (also works for any DXVK application).
+Tested on Arch with a Pico 4 Pro and a Galaxy XR.
 
-A separate native Linux process reads gaze through standard OpenXR
-(`XR_EXT_eye_gaze_interaction` with `XR_MND_headless`) and publishes per-eye
-centers to `/dev/shm/vrchat_dfr_gaze`. Patched DXVK reads this shared memory
-and builds a Vulkan fragment-shading-rate attachment around the gaze point.
+Patched DXVK reads per-eye gaze centers from shared memory
+(`/dev/shm/vrchat_dfr_gaze`) and builds a Vulkan fragment-shading-rate
+attachment around the gaze point. Gaze gets there by one of two routes:
+
+| Runtime | Gaze writer | How it reads gaze |
+|---|---|---|
+| WiVRn / Monado (with xrizer) | `openxr-gaze-bridge`, a separate native process | Standard OpenXR: `XR_EXT_eye_gaze_interaction` with `XR_MND_headless` |
+| SteamVR (e.g. Steam Link) | [DFR Manager](#manager-gui) | OpenVR: `IVRSystem::GetEyeTrackedFoveationCenter` |
+
 WiVRn's gaze-export patch and changes to xrizer are not required.
 
-The original WiVRn-export transport was tested on the hardware above. The new
+The original WiVRn-export transport was tested on the hardware above. The
 OpenXR bridge has build and automated test coverage; live HMD / VRChat
-validation is still pending.
+validation is still pending. The SteamVR route has been used with VRChat on
+SteamVR for Linux through Steam Link with a Pico 4 Pro and a Galaxy XR, and on
+nothing else.
 
 VRChat issues several passes of similar size, so VRS has to be restricted
 to the RGBA16F scene pass (`fmt=97`) with a Y flip - otherwise you get
@@ -61,8 +69,9 @@ the polling rate, sample-age limit, output path and timed diagnostic options.
 
 [`manager/`](manager/README.md) is a desktop app that does the steps above and
 below from a window: it finds your Proton installs and installs or restores the
-patched DXVK, runs the gaze bridge, changes the VRS settings while the game
-runs, and adds a settings panel to the SteamVR dashboard.
+patched DXVK, runs the gaze bridge or reads gaze from SteamVR itself, changes
+the VRS settings while the game runs, and adds a settings panel to the SteamVR
+dashboard.
 
     cd manager && go run .
 
@@ -70,6 +79,58 @@ Releases also carry it prebuilt as `dfr-manager-linux-x86_64.zip`. It needs
 `pkexec` (polkit) only to change a Proton owned by root, and a tray
 (`libayatana-appindicator`) to keep running with its window closed. See
 [the manager's architecture](docs/manager.md) for how it fits in.
+
+## SteamVR (Steam Link)
+
+With SteamVR as the runtime there is no bridge to run: the manager reads the
+eye-tracked foveation center of each eye from SteamVR and writes the gaze file
+itself.
+
+1. Install the patched DXVK in the Proton that runs VRChat (the manager's
+   *Install* page, or `scripts/install-dxvk.sh`).
+2. In SteamVR's Steam Link settings, turn on sharing eye tracking data with
+   other apps on the PC. It is off by default.
+3. In the manager, open the gaze page and choose **SteamVR** as the gaze
+   source. Keep the manager running while you play; closing its window leaves
+   it in the tray.
+4. Give VRChat the launch options from the manager's *Install* page (at least
+   `DXVK_GAZE_VRS=1 DXVK_GAZE_FMT=97`), then start it.
+
+`dfr-manager -gaze-probe` prints what SteamVR gives as gaze for three seconds,
+to check the headset side without starting the game.
+
+Things to know about this route:
+
+- **The manager is the gaze writer.** If it is not running, or SteamVR is not
+  up, nothing writes gaze and the game renders at full rate. It connects when
+  SteamVR starts and never starts SteamVR itself.
+- **No gaze off the head.** SteamVR reports no gaze while the headset is in
+  standby, or when the sharing above is off. DXVK then renders at full rate,
+  so neither VRS nor the debug frame shows: check gaze first when "nothing
+  happens".
+- **VRS is off unless asked for.** The patched DXVK does nothing without
+  `DXVK_GAZE_VRS=1`. Launch options are per game; for a Proton kept for this
+  purpose a `user_settings.py` in its folder sets it for every game run with
+  that Proton (see the [manager README](manager/README.md)).
+- **One writer per gaze file.** The manager and `openxr-gaze-bridge` take the
+  same exclusive lock. Stop a bridge started elsewhere before choosing
+  SteamVR; the manager shows an error while the file is held.
+- **SteamVR only.** xrizer and OpenComposite do not implement the call, so on
+  WiVRn / Monado use the bridge. Which headsets SteamVR answers for is up to
+  SteamVR and its driver; only Steam Link with a Pico 4 Pro and a Galaxy XR
+  was tried.
+- **It is SteamVR's foveation center, not a gaze ray.** The value is what
+  SteamVR computes per eye, in normalized device coordinates; the bridge's
+  `--distance` and projection do not apply. `DXVK_GAZE_FLIP_Y=1` was still
+  the working value for VRChat. If the sharp area is off from where you look, turn on
+  the gaze dot and adjust the gaze corrections live.
+- **Timing is not measured.** Gaze is read every 4 ms and DXVK takes the
+  newest value each frame; the delay added on top of Steam Link's own eye
+  tracking latency has not been measured.
+- **A Proton update undoes the install.** Steam replaces `d3d11.dll` and
+  `dxgi.dll` when it updates a Proton it manages, and package managers do the
+  same for theirs. A copy of Proton in `compatibilitytools.d` under its own
+  name is not touched by either.
 
 ## Run VRChat
 
@@ -129,15 +190,22 @@ For a debug run with `PROTON_LOG=1`:
 
 ### Changing settings while running
 
-DXVK re-reads a settings file twice a second, so the areas, rates and debug
-overlays can be tuned in the headset without restarting VRChat. The file uses
-the same `NAME=value` lines as the launch options (one per line, `#` for
+DXVK reloads a settings file while the game runs, so the areas, rates and
+debug overlays can be tuned in the headset without restarting VRChat. The file
+uses the same `NAME=value` lines as the launch options (one per line, `#` for
 comments), so a copy of [`config/vrchat.env`](config/vrchat.env) works as is:
 
 ```bash
 cp config/vrchat.env /dev/shm/vrchat_dfr_config
 echo 'DXVK_GAZE_FULL_AREA=30' >> /dev/shm/vrchat_dfr_config   # later lines win
+bash scripts/reload-gaze-config.sh                             # tell the game
 ```
+
+The file is not polled. DXVK reads it once at start and again when the
+*settings revision* in the shared gaze file changes, a word it already looks
+at every frame. DFR Manager stores a new revision on every change;
+`scripts/reload-gaze-config.sh` does the same after an edit by hand (pass the
+gaze file's path if it is not the default).
 
 The default path is `/dev/shm/vrchat_dfr_config` (Wine: `Z:\dev\shm\vrchat_dfr_config`);
 set `DXVK_GAZE_CONFIG` to a Wine path to use another file, e.g. one that
@@ -195,20 +263,24 @@ OpenVR / existing-session route and its unresolved integration questions.
 
 ## Architecture
 
-    Eye tracking
-          |
-          v
-    Unmodified WiVRn OpenXR runtime
-          |
-          v
-    openxr-gaze-bridge (Linux headless process)
-          |
+    Eye tracking                                 Eye tracking
+          |                                            |
+          v                                            v
+    Unmodified WiVRn OpenXR runtime              SteamVR (Steam Link)
+          |                                            |
+          v                                            v
+    openxr-gaze-bridge (Linux headless process)  DFR Manager (OpenVR overlay app)
+          |                                            |
+          +----------------------+---------------------+
+                                 |  one writer at a time
+          +----------------------+
           v
     /dev/shm/vrchat_dfr_gaze (versioned shared memory)
           |
           v
     DXVK (via Wine path)
-          |      <-- live settings file <-- DFR Manager (window / SteamVR dashboard)
+          |      <-- live settings file, reloaded on the settings revision
+          |          in the gaze file <-- DFR Manager (window / SteamVR dashboard)
           v
     VK_KHR_fragment_shading_rate
           |
@@ -217,8 +289,9 @@ OpenVR / existing-session route and its unresolved integration questions.
 
 ## Notes
 
-- The DXVK patch now uses the OpenXR bridge protocol. The WiVRn patch is retained
-  for historical reference only.
+- The DXVK patch now uses the OpenXR bridge protocol, which the manager's
+  SteamVR route writes too. The WiVRn patch is retained for historical
+  reference only.
 - Everything here is experimental; `fmt=97` and `FLIP_Y=1` are just the
   values that worked for this test.
 - Revisions: DXVK `0cfe0898`, WiVRn `v26.9` / `bbc6e4c` (see
