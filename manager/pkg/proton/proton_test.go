@@ -1,0 +1,172 @@
+package proton
+
+import (
+	"archive/zip"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestApplyAndRestore(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Proton", targets[0])
+	write(t, filepath.Join(target, "d3d11.dll"), "original d3d11")
+	write(t, filepath.Join(target, "dxgi.dll"), "original dxgi")
+	src := filepath.Join(root, "src")
+	write(t, filepath.Join(src, "d3d11.dll"), "v1 GazeVRS: init")
+	write(t, filepath.Join(src, "dxgi.dll"), "v1 dxgi")
+
+	in, ok := At(filepath.Join(root, "Proton"))
+	if !ok || in.Target != target || !in.Writable {
+		t.Fatalf("At = %+v, %v", in, ok)
+	}
+	if st := Check(target, src); st.Patched || st.Backup || st.Err != "" {
+		t.Fatalf("fresh: %+v", st)
+	}
+	if err := in.Install(src); err != nil {
+		t.Fatal(err)
+	}
+	if st := Check(target, src); !st.Patched || !st.Current || !st.Backup {
+		t.Fatalf("installed: %+v", st)
+	}
+
+	// A newer build goes over the old one, and the originals stay kept.
+	write(t, filepath.Join(src, "d3d11.dll"), "v2 GazeVRS: init")
+	if st := Check(target, src); !st.Patched || st.Current {
+		t.Fatalf("outdated: %+v", st)
+	}
+	if err := in.Install(src); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(target, backupName, "d3d11.dll")); got != "original d3d11" {
+		t.Fatalf("backup = %q", got)
+	}
+
+	if err := in.Uninstall(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(target, "d3d11.dll")); got != "original d3d11" {
+		t.Fatalf("restored = %q", got)
+	}
+	if st := Check(target, src); st.Patched || st.Backup {
+		t.Fatalf("restored: %+v", st)
+	}
+}
+
+func TestProtonUpdateBetween(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Proton", targets[0])
+	write(t, filepath.Join(target, "d3d11.dll"), "old d3d11")
+	write(t, filepath.Join(target, "dxgi.dll"), "old dxgi")
+	src := filepath.Join(root, "src")
+	write(t, filepath.Join(src, "d3d11.dll"), "GazeVRS: init")
+	write(t, filepath.Join(src, "dxgi.dll"), "dxgi")
+	if err := Apply(src, target); err != nil {
+		t.Fatal(err)
+	}
+	// Proton updates: its new DLLs replace the patched ones.
+	write(t, filepath.Join(target, "d3d11.dll"), "new d3d11")
+	write(t, filepath.Join(target, "dxgi.dll"), "new dxgi")
+	if st := Check(target, src); st.Patched || !st.Backup {
+		t.Fatalf("updated: %+v", st)
+	}
+	// The stale copies must not come back over the new DLLs.
+	if err := Restore(target); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(target, "d3d11.dll")); got != "new d3d11" {
+		t.Fatalf("after restore = %q", got)
+	}
+	// Installing again keeps the new originals.
+	if err := Apply(src, target); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(target, backupName, "d3d11.dll")); got != "new d3d11" {
+		t.Fatalf("backup = %q", got)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Proton", targets[0])
+	write(t, filepath.Join(target, "d3d11.dll"), "original")
+	write(t, filepath.Join(target, "dxgi.dll"), "original")
+	plain := filepath.Join(root, "plain")
+	write(t, filepath.Join(plain, "d3d11.dll"), "stock dxvk")
+	write(t, filepath.Join(plain, "dxgi.dll"), "stock dxvk")
+	if err := Apply(plain, target); !errors.Is(err, ErrNotPatched) {
+		t.Fatalf("unpatched source: %v", err)
+	}
+	if err := Apply(filepath.Join(root, "none"), target); !errors.Is(err, ErrNoSource) {
+		t.Fatalf("missing source: %v", err)
+	}
+	// Not a Proton's DXVK folder: nothing is written there, even with DLLs.
+	other := filepath.Join(root, "other")
+	write(t, filepath.Join(other, "d3d11.dll"), "x")
+	write(t, filepath.Join(other, "dxgi.dll"), "x")
+	src := filepath.Join(root, "src")
+	write(t, filepath.Join(src, "d3d11.dll"), "GazeVRS: init")
+	write(t, filepath.Join(src, "dxgi.dll"), "dxgi")
+	if err := Apply(src, other); err == nil {
+		t.Fatal("wrote outside a Proton")
+	}
+	if err := Restore(other); err == nil {
+		t.Fatal("restored outside a Proton")
+	}
+	if err := RunHelper([]string{"install", src}); err == nil {
+		t.Fatal("helper took too few arguments")
+	}
+	// A patched Proton with no originals kept cannot be put back.
+	write(t, filepath.Join(target, "d3d11.dll"), "GazeVRS: init")
+	if err := Restore(target); !errors.Is(err, ErrNoBackup) {
+		t.Fatalf("no backup: %v", err)
+	}
+}
+
+func TestSourceZip(t *testing.T) {
+	root := t.TempDir()
+	archive := filepath.Join(root, "dxvk-gaze-vrs.zip")
+	f, err := os.Create(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	for name, text := range map[string]string{
+		"dxvk-gaze-vrs/d3d11.dll": "GazeVRS: init", "dxvk-gaze-vrs/dxgi.dll": "dxgi", "dxvk-gaze-vrs/README": "x",
+	} {
+		w, _ := zw.Create(name)
+		w.Write([]byte(text))
+	}
+	zw.Close()
+	f.Close()
+	dir, err := Source(archive, filepath.Join(root, "cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(dir, "d3d11.dll")); got != "GazeVRS: init" {
+		t.Fatalf("unzipped = %q", got)
+	}
+	if _, err := Source(filepath.Join(root, "missing"), root); err == nil {
+		t.Fatal("missing source accepted")
+	}
+}

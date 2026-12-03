@@ -1,0 +1,19 @@
+{
+  "name": "dfr-manager",
+  "identifier": "com.sayukidev.dfrmanager",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "icon": "assets/appicon.png",
+  "linux": {
+    "maintainer": "SayukiDev",
+    "comment": "Install and tune gaze-driven VRS (DXVK) for VRChat, with a SteamVR dashboard panel",
+    "categories": ["Utility", "Game"],
+    "webview": false,
+    "command": ["dfr-manager"],
+    "depends": {
+      "arch": ["polkit", "libayatana-appindicator"],
+      "deb": ["policykit-1", "libayatana-appindicator3-1"],
+      "rpm": ["polkit", "libayatana-appindicator-gtk3"]
+    }
+  }
+}

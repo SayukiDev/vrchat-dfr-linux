@@ -1,0 +1,494 @@
+package gui
+
+import (
+	"fmt"
+	"strings"
+
+	"dfrmanager/internal/state"
+	"dfrmanager/pkg/dfrconfig"
+	"dfrmanager/pkg/gazeshm"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/harukizmoe/mayu"
+	"github.com/harukizmoe/mayu/theme"
+)
+
+func vrText(s state.Snapshot) string {
+	switch s.VR {
+	case state.VRSearching:
+		return "SteamVR を待っています"
+	case state.VRConnected:
+		return "接続済み (ダッシュボードに表示中)"
+	case state.VRError:
+		return "エラー: " + s.VRErr
+	}
+	return "無効"
+}
+
+func gazeText(s state.Snapshot) string {
+	switch s.Gaze {
+	case state.GazeTracking:
+		return fmt.Sprintf("取得中  左 (%.2f, %.2f)  右 (%.2f, %.2f)", s.GazeU[0], s.GazeV[0], s.GazeU[1], s.GazeV[1])
+	case state.GazeInvalid:
+		return "ブリッジは動作中ですが、有効な視線がありません"
+	case state.GazeStale:
+		return "視線ファイルが更新されていません (ブリッジ停止)"
+	}
+	return "視線ファイルがありません"
+}
+
+// actions is a row of buttons under a card's text.
+func actions(c *ui.Context, body func()) {
+	ui.Row(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).AlignItems(ui.Center).Wrap().Children(body)
+}
+
+// mono shows text as it is, in a box: a command line or a program's output.
+func mono(c *ui.Context, t *theme.Theme, text string) {
+	ui.Box(c).FillWidth().Padding(10, 12).Radius(theme.CornerSmall).
+		Background(t.Scheme.SurfaceContainerHighest).Children(func() {
+		ui.Text(c, text).FontSize(sizeSmall).TextColor(t.Scheme.OnSurface).Selectable()
+	})
+}
+
+// statusPage says whether everything gaze-driven VRS needs is in place.
+func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+	a.header(c, t, func() {
+		outlinedButton(c, "再確認").Icon(iconRefresh).Disabled(a.scanning).OnClick(a.scan)
+	})
+
+	patched := a.patchedCount()
+	switch {
+	case snap.ConfigErr != "":
+		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.ConfigErr)
+	case a.scanned && patched == 0:
+		banner(c, t, bannerWarning, "パッチ版 DXVK が入っていません",
+			"「インストール」で、VRChat に使う Proton にパッチ版 DXVK を入れてください。")
+	case snap.Gaze == state.GazeMissing || snap.Gaze == state.GazeStale:
+		banner(c, t, bannerWarning, "視線ブリッジが動いていません",
+			"「視線ブリッジ」で起動してください。視線が届くまで、ゲームは全画面をフル解像度で描きます。")
+	case snap.Gaze == state.GazeInvalid:
+		banner(c, t, bannerInfo, "視線を待っています",
+			"ブリッジは動いています。ヘッドセットを WiVRn に接続し、アイトラッキングを有効にしてください。")
+	default:
+		banner(c, t, bannerSuccess, "準備ができています",
+			"視線が届いています。パッチ版 DXVK を入れた Proton で VRChat を起動すると、視線に合わせて描画解像度が変わります。")
+	}
+
+	card(c, t, iconDownload, "DXVK", "", func() {
+		switch {
+		case !a.scanned:
+			meta(c, t, "Proton を探しています…")
+		case patched == 0:
+			meta(c, t, fmt.Sprintf("Proton %d 個のうち、パッチ版が入っているものはありません。", len(a.protons)))
+		default:
+			for _, p := range a.protons {
+				if p.status.Patched {
+					meta(c, t, "パッチ版: "+p.Name+statusNote(p))
+				}
+			}
+		}
+		actions(c, func() {
+			outlinedButton(c, "インストールを開く").OnClick(func() { a.show(pageInstall) })
+		})
+	})
+
+	card(c, t, iconEye, "視線", "", func() {
+		meta(c, t, "状態: "+gazeText(snap))
+		if snap.BridgeErr != "" {
+			meta(c, t, "ブリッジの終了理由: "+snap.BridgeErr)
+		}
+		actions(c, func() { a.bridgeButtons(c) })
+	})
+
+	card(c, t, iconTune, "現在の DFR 設定", "", func() {
+		d := a.opt.DFR
+		meta(c, t, fmt.Sprintf("フル解像度 %.0f%%  /  2×2 まで %.0f%%  /  外周 %s", d.FullArea, d.MidArea, coarseLabel(d.Coarse)))
+		meta(c, t, "設定ファイル: "+a.opt.ConfigPath)
+		actions(c, func() {
+			outlinedButton(c, "DFR 設定を開く").OnClick(func() { a.show(pageDFR) })
+		})
+	})
+
+	card(c, t, iconHeadset, "SteamVR", "", func() {
+		meta(c, t, "状態: "+vrText(snap))
+	})
+}
+
+// statusNote is what to add to a patched Proton's name.
+func statusNote(p found) string {
+	switch {
+	case p.status.Err != "":
+		return " (確認できません)"
+	case p.status.Current:
+		return " (最新)"
+	}
+	return ""
+}
+
+// bridgeButtons start and stop the bridge.
+func (a *App) bridgeButtons(c *ui.Context) {
+	if a.bridgeRunning() {
+		outlinedButton(c, "ブリッジを停止").Icon(iconStop).OnClick(func() {
+			if a.StopBridge != nil {
+				a.StopBridge()
+			}
+		})
+		return
+	}
+	filledButton(c, "ブリッジを起動").Icon(iconPlay).OnClick(func() {
+		if a.StartBridge == nil {
+			return
+		}
+		if err := a.StartBridge(); err != nil {
+			a.toastError(c, "ブリッジを起動できませんでした", err)
+		}
+	})
+}
+
+// installPage puts the patched DXVK in a Proton and takes it out again.
+func (a *App) installPage(c *ui.Context, t *theme.Theme) {
+	a.header(c, t, func() {
+		outlinedButton(c, "再スキャン").Icon(iconRefresh).Disabled(a.scanning).OnClick(a.scan)
+	})
+
+	switch {
+	case a.srcErr != "":
+		banner(c, t, bannerWarning, "パッチ版 DXVK が見つかりません",
+			"ビルドした dist/dxvk フォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
+	case a.scanned && len(a.protons) == 0:
+		banner(c, t, bannerWarning, "Proton が見つかりません", "Steam で Proton を入れるか、下で Proton のフォルダを指定してください。")
+	default:
+		banner(c, t, bannerInfo, "Proton の DXVK を置き換えます",
+			"d3d11.dll と dxgi.dll をパッチ版に置き換え、元のファイルは同じ場所に保管します。Proton を更新すると元に戻るので、そのときは入れ直してください。")
+	}
+
+	card(c, t, iconFolder, "パッチ版 DXVK", "d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip です。", func() {
+		a.pathField(c, t, &a.dllSource, "DLL の場所", PickFolder)
+		if a.srcDir != "" {
+			meta(c, t, "使用中: "+a.srcDir)
+		}
+		actions(c, func() {
+			tonalButton(c, "適用").Disabled(a.dllSource == a.opt.DLLSource).OnClick(func() {
+				a.opt.DLLSource = strings.TrimSpace(a.dllSource)
+				a.dllSource = a.opt.DLLSource
+				a.apply(c)
+				a.scan()
+			})
+			textButton(c, "zip を選ぶ…").Disabled(a.picking).OnClick(func() { a.pick(PickFile, &a.dllSource) })
+		})
+	})
+
+	for _, p := range a.protons {
+		a.protonCard(c.Key(p.Target), t, p)
+	}
+
+	card(c, t, iconFolder, "ほかの Proton", "一覧にない Proton は、そのフォルダ (proton ファイルがある場所) を指定します。", func() {
+		a.pathField(c, t, &a.customProton, "Proton のフォルダ", PickFolder)
+		actions(c, func() {
+			tonalButton(c, "一覧に追加").Disabled(a.customProton == "").OnClick(a.scan)
+		})
+	})
+
+	card(c, t, iconCopy, "VRChat の起動オプション",
+		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。値はいまの DFR 設定で、起動後は設定ファイルの値が優先されます。", func() {
+			mono(c, t, a.launchOptions())
+			actions(c, func() {
+				tonalButton(c, "コピー").Icon(iconCopy).OnClick(func() {
+					if a.Copy == nil {
+						return
+					}
+					if err := a.Copy(a.launchOptions()); err != nil {
+						a.toastError(c, "コピーできませんでした", err)
+						return
+					}
+					a.toastOK(c, "起動オプションをコピーしました")
+				})
+			})
+		})
+}
+
+// protonCard is one Proton: what its DXVK is, and what can be done to it.
+func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
+	st := p.status
+	state := "未インストール (Proton 標準の DXVK)"
+	switch {
+	case st.Err != "":
+		state = "確認できません: " + st.Err
+	case st.Patched && st.Current:
+		state = "パッチ版をインストール済み (最新)"
+	case st.Patched && a.srcDir != "":
+		state = "パッチ版をインストール済み (指定した DLL とは別のビルド)"
+	case st.Patched:
+		state = "パッチ版をインストール済み"
+	case st.Backup:
+		state = "未インストール (Proton の更新で元に戻りました)"
+	}
+	card(c, t, iconEngine, p.Name, "", func() {
+		meta(c, t, p.Dir)
+		meta(c, t, "状態: "+state)
+		if !p.Writable {
+			meta(c, t, "システムの Proton です。変更には管理者の認証が必要で、パッケージの更新で元に戻ります。")
+		}
+		if st.Patched && !st.Backup {
+			meta(c, t, "元の DLL の保管がありません。元に戻すには Proton を入れ直してください。")
+		}
+		busy := a.working != ""
+		actions(c, func() {
+			if a.working == p.Target {
+				meta(c, t, "変更しています…")
+				return
+			}
+			label := "インストール"
+			if st.Patched {
+				label = "入れ直す"
+				if !st.Current && a.srcDir != "" {
+					label = "更新"
+				}
+			}
+			src := a.srcDir
+			install := filledButton(c, label).Icon(iconDownload).Disabled(busy || src == "" || (st.Patched && st.Current))
+			install.Element.Label(p.Name + " に" + label)
+			install.OnClick(func() {
+				a.change(c, p.Install, " に入れました", func() error { return p.Install.Install(src) })
+			})
+			if st.Patched && st.Backup {
+				undo := outlinedButton(c, "元に戻す").Icon(iconUndo).Disabled(busy)
+				undo.Element.Label(p.Name + " を元に戻す")
+				undo.OnClick(func() {
+					a.change(c, p.Install, " を元に戻しました", p.Install.Uninstall)
+				})
+			}
+		})
+	})
+}
+
+var coarseOptions = []mayu.SelectOption[string]{
+	{Value: dfrconfig.CoarseAuto, Label: "自動 (GPU が対応する最も粗いレート)"},
+	{Value: dfrconfig.Coarse2x2, Label: "2×2"},
+	{Value: dfrconfig.Coarse2x4, Label: "2×4"},
+	{Value: dfrconfig.Coarse4x2, Label: "4×2"},
+	{Value: dfrconfig.Coarse4x4, Label: "4×4"},
+}
+
+func coarseLabel(v string) string {
+	if v == dfrconfig.CoarseAuto {
+		return "自動"
+	}
+	for _, o := range coarseOptions {
+		if o.Value == v {
+			return o.Label
+		}
+	}
+	return "レートコード " + v
+}
+
+// dfrPage sets what DXVK follows while the game runs.
+func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+	d := &a.opt.DFR
+	a.header(c, t, func() {
+		outlinedButton(c, "初期値に戻す").OnClick(func() {
+			*d = dfrconfig.New()
+			a.loadDFR()
+			a.apply(c)
+		})
+	})
+
+	if snap.ConfigErr != "" {
+		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.ConfigErr)
+	} else {
+		banner(c, t, bannerInfo, "変更はすぐゲームに反映されます",
+			"起動中の VRChat は 0.5 秒以内に新しい値を読み込みます。再起動は要りません。SteamVR のダッシュボードからも変更できます。")
+	}
+
+	card(c, t, iconTune, "解像度の範囲", "片目の画像に対する割合です。視線を中心に、内側ほど細かく描きます。", func() {
+		a.slider(c, &a.fullArea, 5, 100, "フル解像度の範囲", "%.0f %%", func() {
+			d.FullArea = a.fullArea
+			// The middle area holds the full one.
+			if d.MidArea < d.FullArea {
+				d.MidArea, a.midArea = d.FullArea, d.FullArea
+			}
+		})
+		a.slider(c, &a.midArea, 5, 100, "2×2 までの範囲", "%.0f %%", func() {
+			d.MidArea = a.midArea
+			if d.FullArea > d.MidArea {
+				d.FullArea, a.fullArea = d.MidArea, d.MidArea
+			}
+		})
+		meta(c, t, "「2×2 までの範囲」の外側は、下の外周レートで描きます。78% を超えると円が画像からはみ出し、四隅だけが粗くなります。")
+		// A rate code the list does not have stays chosen, under its number.
+		opts := coarseOptions
+		known := false
+		for _, o := range opts {
+			known = known || o.Value == d.Coarse
+		}
+		if !known {
+			opts = append([]mayu.SelectOption[string]{{Value: d.Coarse, Label: "(保存済みのレートコード " + d.Coarse + ")"}}, opts...)
+		}
+		before := d.Coarse
+		selectField(c, t, &d.Coarse, "外周のシェーディングレート", opts)
+		if d.Coarse != before {
+			a.apply(c)
+		}
+	})
+
+	card(c, t, iconEye, "デバッグ表示", "範囲と視線の位置をゲームの画面に描きます。調整が終わったら切ってください。", func() {
+		settingRow(c, t, "境界フレーム", "緑がフル解像度の範囲、橙が 2×2 までの範囲の境界です。", func() {
+			if toggle(c, t, &a.frameOn) {
+				d.Frame = 0
+				if a.frameOn {
+					d.Frame = int(a.frame)
+				}
+				a.apply(c)
+			}
+		})
+		if a.frameOn {
+			a.slider(c, &a.frame, 2, 16, "フレームの太さ", "%.0f px", func() { d.Frame = int(a.frame) })
+		}
+		settingRow(c, t, "視線ドット", "DXVK が使っている視線の位置に点を描きます (左右並びの描画のみ)。", func() {
+			if toggle(c, t, &d.Dot) {
+				a.apply(c)
+			}
+		})
+		if d.Dot {
+			a.slider(c, &a.dotRadius, 4, 80, "ドットの大きさ", "%.0f px", func() { d.DotRadius = int(a.dotRadius) })
+		}
+	})
+
+	card(c, t, iconSettings, "視線の補正", "範囲が視線とずれるときに使います。VRChat は「上下を反転」をオンにします。", func() {
+		settingRow(c, t, "上下を反転", "", func() {
+			if toggle(c, t, &d.FlipY) {
+				a.apply(c)
+			}
+		})
+		settingRow(c, t, "左右の目を入れ替える", "", func() {
+			if toggle(c, t, &d.SwapEyes) {
+				a.apply(c)
+			}
+		})
+		a.slider(c, &a.gainY, 0.5, 2, "上下の動きの倍率", "%.2f", func() { d.GainY = a.gainY })
+	})
+}
+
+// bridgePage runs the process that publishes gaze.
+func (a *App) bridgePage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+	b := &a.opt.Bridge
+	a.header(c, t, func() { a.bridgeButtons(c) })
+
+	switch {
+	case snap.BridgeErr != "":
+		banner(c, t, bannerError, "ブリッジが終了しました", snap.BridgeErr+"  下の出力を確認してください。")
+	case snap.Gaze == state.GazeTracking:
+		banner(c, t, bannerSuccess, "視線が届いています", gazeText(snap))
+	case a.bridgeRunning() || snap.Gaze == state.GazeInvalid:
+		banner(c, t, bannerInfo, "視線を待っています",
+			"ブリッジは OpenXR ランタイムに 2 秒おきに接続を試みます。ヘッドセットを WiVRn に接続し、アイトラッキングを有効にしてください。")
+	default:
+		banner(c, t, bannerWarning, "ブリッジは停止しています", "起動すると、OpenXR から視線を読んで DXVK に渡します。プレイ中は動かしたままにします。")
+	}
+
+	card(c, t, iconEye, "視線", "", func() {
+		meta(c, t, "状態: "+gazeText(snap))
+		meta(c, t, "視線ファイル: "+a.opt.GazePath)
+	})
+
+	card(c, t, iconEngine, "実行ファイル", "openxr-gaze-bridge の場所です。scripts/build-openxr-bridge.sh でビルドすると dist/gaze にできます。", func() {
+		a.pathField(c, t, &a.bridgePath, "ブリッジの場所", PickFile)
+		actions(c, func() {
+			tonalButton(c, "適用").Disabled(a.bridgePath == b.Path).OnClick(func() {
+				b.Path = strings.TrimSpace(a.bridgePath)
+				a.bridgePath = b.Path
+				a.apply(c)
+			})
+		})
+		settingRow(c, t, "マネージャーと一緒に起動する", "", func() {
+			if toggle(c, t, &b.AutoStart) {
+				a.apply(c)
+			}
+		})
+		settingRow(c, t, "詳しい出力", "視線が無効な理由を出力します。次の起動から反映されます。", func() {
+			if toggle(c, t, &b.Verbose) {
+				a.apply(c)
+			}
+		})
+		a.slider(c, &a.fixation, 0, 5, "注視距離", "%.1f m", func() { b.Distance = a.fixation })
+		meta(c, t, "0 は無限遠です。近くを見ることが多いときに 1 m 前後にすると、左右の目のずれが減ります。次の起動から反映されます。")
+	})
+
+	card(c, t, iconList, "出力", "", func() {
+		out := "(まだ出力はありません)"
+		if a.Bridge != nil {
+			if text := a.Bridge.Output(); text != "" {
+				out = text
+			}
+		}
+		// The end is what matters: the newest lines.
+		lines := strings.Split(out, "\n")
+		if len(lines) > 40 {
+			lines = lines[len(lines)-40:]
+		}
+		mono(c, t, strings.Join(lines, "\n"))
+	})
+}
+
+// overlayPage sets up the panel in SteamVR's dashboard.
+func (a *App) overlayPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+	o := &a.opt.Overlay
+	a.header(c, t, nil)
+
+	banner(c, t, bannerInfo, "SteamVR のダッシュボードから設定を変えられます",
+		"SteamVR のダッシュボードを開くと、下のバーに DFR Manager のタブが増えます。レーザーでボタンを押すと、解像度の範囲や外周レート、デバッグ表示をその場で変えられます。")
+
+	card(c, t, iconHeadset, "ダッシュボードのパネル", "", func() {
+		meta(c, t, "状態: "+vrText(snap))
+		settingRow(c, t, "パネルを有効にする", "SteamVR が起動したら接続し、ダッシュボードにタブを追加します。SteamVR を自分から起動することはありません。", func() {
+			if toggle(c, t, &o.Enabled) {
+				a.apply(c)
+			}
+		})
+	})
+}
+
+// settingsPage is the manager's own settings.
+func (a *App) settingsPage(c *ui.Context, t *theme.Theme) {
+	o := a.opt
+	a.header(c, t, nil)
+
+	card(c, t, iconSettings, "外観", "", func() {
+		before := a.themeIdx
+		segmented(c, t, &a.themeIdx, "システム", "ライト", "ダーク")
+		if a.themeIdx != before {
+			o.Appearance.Theme = themes[a.themeIdx]
+			if a.ThemeChanged != nil {
+				a.ThemeChanged(o.Appearance.Theme)
+			}
+			a.apply(c)
+		}
+		settingRow(c, t, "ダイナミックカラー", "デスクトップのアクセントカラーから配色を作ります。", func() {
+			if toggle(c, t, &o.Appearance.DynamicColor) {
+				a.apply(c)
+			}
+		})
+	})
+
+	card(c, t, iconFolder, "ファイルの場所",
+		"Steam のコンテナから /dev/shm が見えないときは、ホームの下など両方から見える場所に変えます。変えたあとは「インストール」の起動オプションを貼り直し、ブリッジを起動し直してください。", func() {
+			textField(c, t, &a.configPath, "設定ファイル", "")
+			textField(c, t, &a.gazePath, "視線ファイル", "")
+			actions(c, func() {
+				tonalButton(c, "適用").Disabled(a.configPath == o.ConfigPath && a.gazePath == o.GazePath).OnClick(func() {
+					o.ConfigPath, o.GazePath = strings.TrimSpace(a.configPath), strings.TrimSpace(a.gazePath)
+					if o.ConfigPath == "" {
+						o.ConfigPath = dfrconfig.DefaultPath
+					}
+					if o.GazePath == "" {
+						o.GazePath = gazeshm.DefaultPath
+					}
+					a.configPath, a.gazePath = o.ConfigPath, o.GazePath
+					a.apply(c)
+				})
+				textButton(c, "既定に戻す").OnClick(func() {
+					a.configPath, a.gazePath = dfrconfig.DefaultPath, gazeshm.DefaultPath
+				})
+			})
+		})
+}

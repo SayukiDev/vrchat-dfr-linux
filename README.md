@@ -57,6 +57,15 @@ fixation distance. `--distance 1` instead assumes a fixation point 1 metre along
 the ray; this is an approximation, not measured convergence. Use `--help` for
 the polling rate, sample-age limit, output path and timed diagnostic options.
 
+## Manager (GUI)
+
+[`manager/`](manager/README.md) is a desktop app that does the steps above and
+below from a window: it finds your Proton installs and installs or restores the
+patched DXVK, runs the gaze bridge, changes the VRS settings while the game
+runs, and adds a settings panel to the SteamVR dashboard.
+
+    cd manager && go run .
+
 ## Run VRChat
 
     DXVK_GAZE_VRS=1 DXVK_GAZE_FMT=97 DXVK_GAZE_FLIP_Y=1 DXVK_GAZE_FULL_AREA=45 DXVK_GAZE_MID_AREA=65 DXVK_GAZE_COARSE=auto
@@ -107,10 +116,34 @@ remove or truncate it while a reader is running.
 | `DXVK_GAZE_FAKE=x/y/circle/fixed/grid` | Synthetic gaze modes |
 | `DXVK_GAZE_SIZE=WxH`, `SAMPLES` | Force size / sample count |
 | `DXVK_GAZE_FILE` | Override the gaze file path |
+| `DXVK_GAZE_CONFIG` | Override the live settings file path (see below) |
 
 For a debug run with `PROTON_LOG=1`:
 
     grep -a "passes in last" -A8 ~/steam-438100.log | tail -24
+
+### Changing settings while running
+
+DXVK re-reads a settings file twice a second, so the areas, rates and debug
+overlays can be tuned in the headset without restarting VRChat. The file uses
+the same `NAME=value` lines as the launch options (one per line, `#` for
+comments), so a copy of [`config/vrchat.env`](config/vrchat.env) works as is:
+
+```bash
+cp config/vrchat.env /dev/shm/vrchat_dfr_config
+echo 'DXVK_GAZE_FULL_AREA=30' >> /dev/shm/vrchat_dfr_config   # later lines win
+```
+
+The default path is `/dev/shm/vrchat_dfr_config` (Wine: `Z:\dev\shm\vrchat_dfr_config`);
+set `DXVK_GAZE_CONFIG` to a Wine path to use another file, e.g. one that
+survives a reboot. Values in the file override the launch options. A setting
+that is missing from the file, or the whole file being removed, falls back to
+the launch option.
+
+Live settings: `FULL_AREA`, `MID_AREA`, `R1`, `R2`, `COARSE`, `FRAME`, `DOT`,
+`DOT_RADIUS`, `FLIP_Y`, `SWAP_EYES`, `GAIN_Y`, `FLIPX_L/R` and `FLIPY_L/R`.
+Everything else (`VRS`, `FMT`, `SAMPLES`, `SIZE`, `FAKE`, `DEBUG`, `FILE`) is
+read once at startup and ignored in the file.
 
 ### Choosing the sharp area
 
