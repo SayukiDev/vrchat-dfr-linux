@@ -43,6 +43,9 @@ const (
 	DirectTracking
 	// DirectError: the gaze file cannot be written.
 	DirectError
+	// DirectShut: the eyes are shut, so no gaze is written and the game
+	// goes to its idle rate.
+	DirectShut
 )
 
 // Snapshot is the whole runtime state at one moment.

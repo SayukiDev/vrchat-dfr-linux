@@ -171,6 +171,7 @@ func (a *App) ready() {
 
 	a.host = overlay.NewHost(a.opt, a.st)
 	a.host.Icon = a.cfg.Icon
+	a.host.InputDir = filepath.Join(dataDir(os.UserCacheDir()), "input")
 	a.host.Change = a.changedInVR
 	go a.host.Run(a.ctx)
 

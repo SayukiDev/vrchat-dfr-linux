@@ -3,7 +3,7 @@ module dfrmanager
 go 1.27.3
 
 require (
-	github.com/SayukiDev/openvr-go v0.0.0-20261201040436-126c3beae05f
+	github.com/SayukiDev/openvr-go v0.0.0-20261205051707-e714e986f18f
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.10.0
 	github.com/harukizmoe/mayu v0.1.1
