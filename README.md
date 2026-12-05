@@ -108,6 +108,13 @@ Things to know about this route:
   standby, or when the sharing above is off. DXVK then renders at full rate,
   so neither VRS nor the debug frame shows: check gaze first when "nothing
   happens".
+- **Shut eyes count as no gaze, with the idle rate on.** With
+  `DXVK_GAZE_IDLE=1` the manager also reads how far the eyes are open, and
+  once both have been shut for longer than a blink it stops giving gaze, so
+  the whole image goes to the outer rate while you sleep. Opening an eye
+  brings the areas back. This needs a headset whose driver reports eye
+  openness to SteamVR (SteamVR with OpenVR 2.18.4 or later); without it
+  nothing changes. Not yet checked in a headset.
 - **VRS is off unless asked for.** The patched DXVK does nothing without
   `DXVK_GAZE_VRS=1`. Launch options are per game; for a Proton kept for this
   purpose a `user_settings.py` in its folder sets it for every game run with
@@ -178,7 +185,7 @@ remove or truncate it while a reader is running.
 | `DXVK_GAZE_FRAME=1` | Outline the seams between shading-rate areas: green around the full-rate area, orange around the 2×2 area. Follows the displayed VRS image tile by tile. A value above 1 sets the line thickness in pixels (default 3) |
 | `DXVK_GAZE_SWAP_EYES=1` | Swap per-eye gaze data |
 | `DXVK_GAZE_GAIN_Y` | Scale vertical gaze offset around center |
-| `DXVK_GAZE_IDLE=1` | While a running gaze writer reports no gaze (headset off the head, tracking lost), shade the whole image at the `COARSE` rate instead of at full rate. A writer that has stopped still means full rate |
+| `DXVK_GAZE_IDLE=1` | While a running gaze writer reports no gaze (headset off the head, tracking lost, or on the SteamVR route eyes shut), shade the whole image at the `COARSE` rate instead of at full rate. A writer that has stopped still means full rate |
 | `DXVK_GAZE_IDLE_DELAY` | Seconds without gaze before `IDLE` takes effect (default 2), so a blink does not coarsen the image. Gaze coming back restores the areas at once |
 | `DXVK_GAZE_FLIPX_L/R`, `FLIPY_L/R` | Force per-eye X/Y flip |
 | `DXVK_GAZE_FAKE=x/y/circle/fixed/grid` | Synthetic gaze modes |

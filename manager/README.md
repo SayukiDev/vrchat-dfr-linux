@@ -12,7 +12,7 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   `pkexec`.
 - **DFR settings** – the areas, the outer shading rate, the debug overlays,
   the gaze corrections, and whether to shade the whole image at the outer rate
-  while there is no gaze (headset off). Changes are written to the live settings file
+  while there is no gaze (headset off, or eyes shut). Changes are written to the live settings file
   (`/dev/shm/vrchat_dfr_config`), and the patched DXVK is told to reload it
   through the shared gaze file, so a running game follows them at once. The manager keeps
   the values itself and rewrites the file at startup, as `/dev/shm` is emptied
@@ -23,7 +23,10 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   like), the manager can read the eye-tracked foveation center of each eye
   from SteamVR itself and write the shared gaze file, with no bridge. Choose
   "SteamVR" as the gaze source on the gaze page, and turn on the sharing of
-  eye tracking with other apps in SteamVR.
+  eye tracking with other apps in SteamVR. With the idle rate on it also
+  reads how far the eyes are open, where the headset's driver tells, and
+  gives no gaze while both are shut, so the game goes to the outer rate for
+  one who sleeps.
 - **SteamVR dashboard panel** – the same live settings as a tab of the SteamVR
   dashboard, worked with SteamVR's laser. The manager connects when SteamVR is
   up and never starts it.
@@ -67,7 +70,8 @@ Screenshots of every page are written by the tests with
 Built and covered by automated tests (Proton install/restore on a made-up
 tree, the settings file, every page, the panel's keys). The dashboard panel and
 gaze from SteamVR have been used on SteamVR for Linux with Steam Link and a
-Pico 4 Pro or a Galaxy XR. The administrator (`pkexec`) path still needs a live check.
+Pico 4 Pro or a Galaxy XR. Shut eyes as no gaze has not been checked in a
+headset yet. The administrator (`pkexec`) path still needs a live check.
 
 The patched DXVK does nothing without `DXVK_GAZE_VRS=1`. Put the generated
 launch options on the game, or, for a Proton kept for this purpose, a

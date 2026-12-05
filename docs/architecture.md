@@ -135,6 +135,10 @@ writer's heartbeat has stopped, the behaviour is the old one: a crashed bridge
 must not leave the game coarse. The map has no seams, so no frame is drawn,
 and its dot position is off the image. Valid gaze ends it on the next request.
 
+A writer can use this for more than a lost tracker: on the SteamVR route the
+manager reports no gaze while both eyes are shut (see
+[manager.md](manager.md)). DXVK does not know the difference.
+
 ## Live settings
 
 `dxvk-gaze-map` also reads the settings file (`DXVK_GAZE_CONFIG`, default
