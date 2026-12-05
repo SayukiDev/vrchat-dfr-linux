@@ -1,5 +1,7 @@
 # DFR Manager
 
+English | [日本語](README.ja.md)
+
 A desktop manager for the gaze-driven VRS setup in this repository, written in
 Go with [MyGo](https://github.com/egoist/mygo) and
 [Mayu](https://github.com/harukizmoe/mayu) (Material Design 3). Linux only.

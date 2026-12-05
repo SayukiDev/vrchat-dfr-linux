@@ -1,5 +1,7 @@
 # WiVRn / SteamVR + DXVK Gaze-Driven VRS
 
+English | [日本語](README.ja.md)
+
 Experimental gaze-driven variable rate shading for VRChat on Linux, over WiVRn
 or SteamVR (also works for any DXVK application).
 Tested on Arch with a Pico 4 Pro and a Galaxy XR.
