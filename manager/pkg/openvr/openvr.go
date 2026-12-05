@@ -32,7 +32,7 @@ const (
 	EventMouseMove       = uint32(vr.VREventMouseMove)
 	EventMouseButtonDown = uint32(vr.VREventMouseButtonDown)
 	EventMouseButtonUp   = uint32(vr.VREventMouseButtonUp)
-	EventFocusLeave      = uint32(vr.VREventFocusLeave)
+	EventFocusLeave      = uint32(vr.VREventMouseLeave)
 )
 
 // Controller roles (ETrackedControllerRole).
@@ -174,6 +174,8 @@ type Session struct {
 	sys *vr.IVRSystem
 	// models is nil where SteamVR has no render models interface.
 	models *vr.IVRRenderModels
+	// input is nil until InitInput has given SteamVR the app's actions.
+	input *input
 
 	poses [vr.MaxTrackedDeviceCount]vr.TrackedDevicePose
 }

@@ -87,6 +87,14 @@ call reports no gaze (no eye tracking, or its sharing turned off in SteamVR)
 an invalid packet is still written as a heartbeat, and DXVK renders at full
 rate.
 
+With the idle rate turned on, shut eyes also count as no gaze. Every 100 ms
+the manager reads `VREyeTrackingData_t::flEyeOpenness` (OpenVR 2.18.4) through
+an `eyetracking` action of `IVRInput` bound to `/user/head/eyetracking`; its
+action manifest is written to the `input` folder of the manager's cache. Once
+both eyes have been under 0.2 for 500 ms, longer than a blink, invalid packets
+are written until one opens, and DXVK goes to the idle rate after its own
+delay. A headset or driver that does not report openness changes nothing.
+
 The file format, flags and exclusive `flock` are the bridge's, so the two can
 never write at once: choosing SteamVR stops the manager's bridge, and a bridge
 started elsewhere shows as an error until it lets the file go. The session is

@@ -47,6 +47,9 @@ type Host struct {
 	// Icon, if set before Run, is the PNG shown for the panel in the
 	// dashboard's bar.
 	Icon []byte
+	// InputDir, if set before Run, is where the action manifest SteamVR
+	// reads the eyelids by is kept. Without it they are not read.
+	InputDir string
 
 	mu      sync.Mutex
 	enabled bool
@@ -82,6 +85,13 @@ func NewHost(opt *options.Options, st *state.Store) *Host {
 
 // want is what the session is for: the panel, the gaze, and where the
 // gaze goes.
+// idle reports whether the game goes to its idle rate without gaze.
+func (h *Host) idle() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dfr.Idle
+}
+
 func (h *Host) want() (panel, gaze bool, gazePath string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -250,6 +260,13 @@ func (h *Host) session(ctx context.Context) error {
 		}
 	}
 
+	// Without the action the eyelids are not read: gaze goes on as it is.
+	if h.InputDir != "" {
+		if err := vr.InitInput(h.InputDir); err != nil {
+			slog.Warn("まぶたの開きを読む設定ができません", "err", err)
+		}
+	}
+
 	feed := &gazeFeed{st: h.st}
 	defer func() {
 		feed.close()
@@ -308,7 +325,7 @@ func (h *Host) session(ctx context.Context) error {
 			}
 		}
 
-		feed.turn(vr, gaze, gazePath, turn)
+		feed.turn(vr, gaze, gazePath, h.idle(), turn)
 
 		next := turn.Add(hiddenInterval)
 		if gaze {

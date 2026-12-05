@@ -365,7 +365,7 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		})
 		if d.Idle {
 			a.slider(c, &a.idleDelay, 0.5, 10, "下げるまでの時間", "%.1f 秒", func() { d.IdleDelay = a.idleDelay })
-			meta(c, t, "まばたきや一瞬の見失いでは下がらないよう、少し待ってから切り替えます。視線が戻るとすぐ元に戻ります。")
+			meta(c, t, "まばたきや一瞬の見失いでは下がらないよう、少し待ってから切り替えます。視線が戻るとすぐ元に戻ります。SteamVR から視線を読んでいて、ヘッドセットがまぶたの開きを伝える場合は、目を閉じている間も下げます。")
 		}
 	})
 
@@ -483,6 +483,9 @@ func (a *App) steamGazeBanner(c *ui.Context, t *theme.Theme, snap state.Snapshot
 			"SteamVR が起動すると接続し、視線の書き込みを始めます。状態: "+vrText(snap))
 	case snap.Direct == state.DirectTracking:
 		banner(c, t, bannerSuccess, "視線が届いています", gazeText(snap))
+	case snap.Direct == state.DirectShut:
+		banner(c, t, bannerInfo, "目を閉じています",
+			"目を開けるまで視線を渡さず、ゲームは全体を外側のレートで描きます。")
 	default:
 		banner(c, t, bannerInfo, "SteamVR から視線が届いていません",
 			"ヘッドセットのアイトラッキングと、SteamVR (Steam Link) の「アイトラッキングをほかのアプリと共有する」設定を確認してください。それまでゲームは全画面をフル解像度で描きます。")
