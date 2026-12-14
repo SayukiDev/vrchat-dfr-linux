@@ -26,8 +26,11 @@ func TestExtract(t *testing.T) {
 		// Half a build is no build.
 		"payload/qvfr/d3d11.dll.gz": gz("GazeVRS: init QVFR rendering enabled"),
 	}
-	if !has(fsys, "vrs") || has(fsys, "qvfr") || has(fsys, "") || has(fsys, "none") {
+	if !has(fsys, "vrs") || has(fsys, "qvfr") || has(fsys, "") || has(fsys, "none") || has(fsys, "../payload/vrs") {
 		t.Fatal("has")
+	}
+	if got := list(fsys); len(got) != 1 || got[0] != (Patch{ID: "vrs", Name: "vrs"}) {
+		t.Fatalf("list = %+v", got)
 	}
 	cache := t.TempDir()
 	if _, err := extract(fsys, "qvfr", cache); !errors.Is(err, ErrNone) {
@@ -62,6 +65,16 @@ func TestExtract(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "dxgi.dll")); string(data) != "dxgi" {
 		t.Fatal("half-unpacked folder kept")
+	}
+
+	// Another patch is another folder, listed by its name.
+	fsys["payload/vrs/name"] = &fstest.MapFile{Data: []byte("VRS\n")}
+	fsys["payload/zz-other/d3d11.dll.gz"] = gz("GazeVRS: other")
+	fsys["payload/zz-other/dxgi.dll.gz"] = gz("dxgi")
+	fsys["payload/zz-other/name"] = &fstest.MapFile{Data: []byte("Another patch")}
+	want := []Patch{{ID: "zz-other", Name: "Another patch"}, {ID: "vrs", Name: "VRS"}}
+	if got := list(fsys); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("list = %+v", got)
 	}
 
 	// Other DLLs go to another folder.

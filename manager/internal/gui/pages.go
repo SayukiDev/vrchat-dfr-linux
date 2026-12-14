@@ -185,10 +185,10 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 			"d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
 	case a.srcErr != "":
 		banner(c, t, bannerWarning, "埋め込まれたパッチを使えません",
-			a.srcErr+"。下で「手動で選ぶ」に切り替えて、DLL の場所を指定してください。")
+			a.srcErr+"。下で「手動で選ぶ」を選び、DLL の場所を指定してください。")
 	case quad && a.srcVariant == proton.VariantVRS:
-		banner(c, t, bannerWarning, "この DLL は Quad View に対応していません",
-			"DFR 設定の方式が Quad View になっています。VRS + Quad View のビルドを指定するか、「埋め込み」に切り替えてください。")
+		banner(c, t, bannerWarning, "このパッチは Quad View に対応していません",
+			"DFR 設定の方式が Quad View になっています。Quad View を使うなら、Quad View に対応したパッチを選んでください。")
 	case a.scanned && len(a.protons) == 0:
 		banner(c, t, bannerWarning, "Proton が見つかりません", "Steam で Proton を入れるか、下で Proton のフォルダを指定してください。")
 	default:
@@ -197,15 +197,24 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 	}
 
 	card(c, t, iconFolder, "パッチ版 DXVK", "Proton に当てる d3d11.dll と dxgi.dll です。", func() {
-		before := a.patchIdx
-		segmented(c, t, &a.patchIdx, "埋め込み", "手動で選ぶ")
-		if a.patchIdx != before {
-			a.opt.PatchSource = patchSources[a.patchIdx]
+		var opts []mayu.SelectOption[string]
+		for _, p := range a.Patches() {
+			opts = append(opts, mayu.SelectOption[string]{Value: p.ID, Label: p.Name + " (埋め込み)"})
+		}
+		opts = append(opts, mayu.SelectOption[string]{Value: patchManual, Label: "手動で選ぶ (フォルダ / zip)"})
+		before := a.patchChoice
+		selectField(c, t, &a.patchChoice, "当てるパッチ", opts)
+		if a.patchChoice != before {
+			if a.patchChoice == patchManual {
+				a.opt.PatchSource = options.PatchManual
+			} else {
+				a.opt.PatchSource, a.opt.Patch = options.PatchEmbedded, a.patchChoice
+			}
 			a.apply(c)
 			a.scan()
 		}
 		if !manual {
-			meta(c, t, "マネージャーに入っているパッチを使います。DFR 設定の方式に合わせて選ばれます (いまは "+variantLabel(a.opt.Variant)+")。")
+			meta(c, t, "マネージャーに入っているパッチです。Quad View を使うには、Quad View に対応したパッチを選びます。")
 		} else {
 			a.pathField(c, t, &a.dllSource, "DLL の場所", PickFolder)
 			actions(c, func() {
@@ -235,7 +244,7 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 	})
 
 	card(c, t, iconCopy, "VRChat の起動オプション",
-		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。DFR 設定の方式 ("+variantLabel(a.opt.Variant)+") に合わせた内容です。方式を変えたら貼り直してください。", func() {
+		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。DFR 設定の方式 ("+modeLabel(a.opt.Variant)+") に合わせた内容です。方式を変えたら貼り直してください。", func() {
 			mono(c, t, a.launchOptions())
 			actions(c, func() {
 				tonalButton(c, "コピー").Icon(iconCopy).OnClick(func() {
@@ -262,7 +271,7 @@ func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 	case st.Patched && st.Current:
 		state = "パッチ済み (" + variantLabel(st.Variant) + "、最新)"
 	case st.Patched && a.srcVariant != "" && st.Variant != a.srcVariant:
-		state = "パッチ済み (" + variantLabel(st.Variant) + "。いまの方式のパッチとは別です)"
+		state = "パッチ済み (" + variantLabel(st.Variant) + "。選んだパッチとは別です)"
 	case st.Patched && a.srcDir != "":
 		state = "パッチ済み (" + variantLabel(st.Variant) + "。使用中の DLL とは別のビルド)"
 	case st.Patched:
@@ -339,6 +348,14 @@ func coarseLabel(v string) string {
 	return "レートコード " + v
 }
 
+// modeLabel names a way of drawing.
+func modeLabel(v string) string {
+	if v == proton.VariantQVFR {
+		return "Quad View"
+	}
+	return "VRS"
+}
+
 // modeCard chooses how the game draws: which decides the build of DXVK that
 // is patched in and the launch options.
 func (a *App) modeCard(c *ui.Context, t *theme.Theme) {
@@ -355,7 +372,10 @@ func (a *App) modeCard(c *ui.Context, t *theme.Theme) {
 		} else {
 			meta(c, t, "視線から離れた部分のシェーディングレートを下げます。通常はこちらを使います。")
 		}
-		meta(c, t, "方式を変えたら、「パッチ」で Proton に当て直し、起動オプションを貼り直してから VRChat を起動し直してください。")
+		if a.opt.QuadView() && a.srcVariant == proton.VariantVRS {
+			meta(c, t, "いま選んでいるパッチは Quad View に対応していません。「パッチ」で対応したパッチを選んで当ててください。")
+		}
+		meta(c, t, "方式を変えたら、起動オプションを貼り直してから VRChat を起動し直してください。Proton に入っているパッチが方式に対応している必要があります。")
 		actions(c, func() {
 			outlinedButton(c, "パッチを開く").OnClick(func() { a.show(pageInstall) })
 		})

@@ -52,12 +52,18 @@ func fixture(t *testing.T) (*App, *ui.Tester, string) {
 		return qvfrconfig.Write(o.QVFRPath, o.QVFR, o.GazePath)
 	})
 	a := New(opt, state.New())
-	// The DLLs built in, one build for each way of drawing.
-	a.Embedded = func(variant, _ string) (string, error) {
-		if variant == proton.VariantQVFR {
+	// The patches built in.
+	a.Patches = func() []dxvkembed.Patch {
+		return []dxvkembed.Patch{{ID: "vrs", Name: "VRS"}, {ID: "qvfr", Name: "VRS + Quad View"}}
+	}
+	a.Embedded = func(id, _ string) (string, error) {
+		switch id {
+		case "vrs":
+			return src, nil
+		case "qvfr":
 			return quad, nil
 		}
-		return src, nil
+		return "", dxvkembed.ErrNone
 	}
 	a.Clone = func(in proton.Install, name, srcDir string) (proton.Install, error) {
 		return in.CloneTo(filepath.Join(root, "compatibilitytools.d"), name, srcDir)
@@ -204,8 +210,12 @@ func TestQuadViewMode(t *testing.T) {
 		t.Fatalf("VRS settings: %v", tt.Texts())
 	}
 	click(t, tt, "Quad View (実験的)")
-	if !a.opt.QuadView() || a.srcVariant != proton.VariantQVFR {
+	// The way chosen leaves the patch chosen alone, and says it does not fit.
+	if !a.opt.QuadView() || a.srcVariant != proton.VariantVRS {
 		t.Fatalf("variant = %q, patch = %q", a.opt.Variant, a.srcVariant)
+	}
+	if !tt.HasText("いま選んでいるパッチは Quad View に対応していません。「パッチ」で対応したパッチを選んで当ててください。") {
+		t.Fatalf("patch without quad views: %v", tt.Texts())
 	}
 	if tt.HasText("解像度の範囲") || !tt.HasText("ゲームの描画先") || !tt.HasText("実験的な機能です") {
 		t.Fatalf("quad-view settings: %v", tt.Texts())
@@ -234,10 +244,18 @@ func TestQuadViewMode(t *testing.T) {
 		t.Fatalf("VRS settings reset too: %+v", a.opt.DFR)
 	}
 
-	// The Proton still holds the patch of the other way.
+	// The patch is chosen on its own page, from those built in.
 	click(t, tt, "パッチ")
-	if !tt.HasText("状態: パッチ済み (VRS。いまの方式のパッチとは別です)") {
-		t.Fatalf("other build installed: %v", tt.Texts())
+	if !tt.HasText("このパッチは Quad View に対応していません") || !tt.HasText("状態: パッチ済み (VRS、最新)") {
+		t.Fatalf("VRS patch for quad views: %v", tt.Texts())
+	}
+	click(t, tt, "VRS (埋め込み)")
+	click(t, tt, "VRS + Quad View (埋め込み)")
+	if a.opt.Patch != "qvfr" || a.srcVariant != proton.VariantQVFR || a.opt.PatchSource != options.PatchEmbedded {
+		t.Fatalf("patch = %q (%q)", a.opt.Patch, a.srcVariant)
+	}
+	if tt.HasText("このパッチは Quad View に対応していません") || !tt.HasText("状態: パッチ済み (VRS。選んだパッチとは別です)") {
+		t.Fatalf("other patch installed: %v", tt.Texts())
 	}
 	snapshot(t, tt, "install-qvfr")
 	click(t, tt, "GE-Proton: 入れ替える")
@@ -258,13 +276,21 @@ func TestPatchSources(t *testing.T) {
 		t.Fatalf("embedded: %q: %v", a.srcDir, tt.Texts())
 	}
 
-	// A manager built without the DLLs says so, and the patch is chosen by hand.
+	// A patch this manager does not hold is not asked for: its first is.
+	a.opt.Patch = "gone"
+	if a.patchID() != "vrs" {
+		t.Fatalf("patch = %q", a.patchID())
+	}
+	a.opt.Patch = ""
+
+	// A patch that cannot be unpacked says so, and one is chosen by hand.
 	a.Embedded = func(string, string) (string, error) { return "", dxvkembed.ErrNone }
 	click(t, tt, "再スキャン")
 	if !tt.HasText("埋め込まれたパッチを使えません") || a.srcDir != "" {
 		t.Fatalf("no DLLs built in: %v", tt.Texts())
 	}
-	click(t, tt, "手動で選ぶ")
+	click(t, tt, "VRS (埋め込み)")
+	click(t, tt, "手動で選ぶ (フォルダ / zip)")
 	if a.opt.PatchSource != options.PatchManual || !tt.HasText("DLL の場所") || !tt.HasText("パッチ版 DXVK が見つかりません") {
 		t.Fatalf("manual, nothing chosen: %v", tt.Texts())
 	}
@@ -285,7 +311,7 @@ func TestPatchSources(t *testing.T) {
 	a.dllSource = filepath.Join(root, "dist/dxvk")
 	tt.Frame()
 	click(t, tt, "適用")
-	if !tt.HasText("この DLL は Quad View に対応していません") {
+	if !tt.HasText("このパッチは Quad View に対応していません") {
 		t.Fatalf("VRS build for quad views: %v", tt.Texts())
 	}
 }

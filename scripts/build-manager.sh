@@ -8,6 +8,9 @@
 #
 # A build whose DLLs are not there is left out, with a warning: the manager
 # then has that patch chosen by hand.
+#
+# Each patch is a folder of manager/pkg/dxvkembed/payload/ and the manager
+# lists whatever is there, so another patch is another "pack" line below.
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,8 +18,8 @@ out_dir="${MANAGER_OUTPUT_DIR:-$repo_dir/dist/manager}"
 payload="$repo_dir/manager/pkg/dxvkembed/payload"
 strip_tool="${STRIP:-x86_64-w64-mingw32-strip}"
 
-pack() { # variant, folder of its DLLs
-  local variant="$1" from="$2" name
+pack() { # id, name shown in the manager, folder of its DLLs
+  local variant="$1" title="$2" from="$3" name
   rm -rf "${payload:?}/$variant"
   if [[ ! -f "$from/d3d11.dll" || ! -f "$from/dxgi.dll" ]]; then
     echo "warning: no DLLs in $from; the $variant patch is not built in." >&2
@@ -34,11 +37,12 @@ pack() { # variant, folder of its DLLs
     # -n: no name or time, so the same DLLs always pack to the same bytes.
     gzip -9 -n -f "$payload/$variant/$name"
   done
-  echo "Built in ($variant): $from"
+  printf '%s\n' "$title" > "$payload/$variant/name"
+  echo "Built in ($variant, \"$title\"): $from"
 }
 
-pack vrs  "${DXVK_VRS_DIR:-$repo_dir/dist/dxvk}"
-pack qvfr "${DXVK_QVFR_DIR:-$repo_dir/dist/dxvk-qvfr}"
+pack vrs  "VRS"             "${DXVK_VRS_DIR:-$repo_dir/dist/dxvk}"
+pack qvfr "VRS + Quad View" "${DXVK_QVFR_DIR:-$repo_dir/dist/dxvk-qvfr}"
 
 mkdir -p "$out_dir"
 cd "$repo_dir/manager"

@@ -18,6 +18,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
+	"strings"
 )
 
 //go:embed all:payload
@@ -29,10 +31,22 @@ var dlls = [2]string{"d3d11.dll", "dxgi.dll"}
 // ErrNone says the manager was built without the DLLs asked for.
 var ErrNone = errors.New("このマネージャーにはパッチ版 DXVK が埋め込まれていません")
 
-// Has says the DLLs of the build named variant are built in.
-func Has(variant string) bool { return has(payload, variant) }
+// Patch is one set of patched DLLs built into the manager.
+type Patch struct {
+	// ID names the patch in the settings and is its folder in payload/.
+	ID string
+	// Name is what the patch is called in the window.
+	Name string
+}
 
-// Extract unpacks the DLLs of the build named variant under cacheDir and
+// List is the patches built in, in the order of their names. Any folder of
+// payload/ holding both DLLs is one, so another patch is another folder.
+func List() []Patch { return list(payload) }
+
+// Has says the DLLs of the patch with this id are built in.
+func Has(id string) bool { return has(payload, id) }
+
+// Extract unpacks the DLLs of the patch with this id under cacheDir and
 // returns the folder holding them. The folder is named after what it holds,
 // so the same DLLs are unpacked once and another manager's never mix in.
 func Extract(variant, cacheDir string) (string, error) {
@@ -43,8 +57,31 @@ func member(variant, name string) string {
 	return path.Join("payload", variant, name+".gz")
 }
 
+func list(fsys fs.FS) []Patch {
+	entries, err := fs.ReadDir(fsys, "payload")
+	if err != nil {
+		return nil
+	}
+	var out []Patch
+	for _, e := range entries {
+		if !e.IsDir() || !has(fsys, e.Name()) {
+			continue
+		}
+		p := Patch{ID: e.Name(), Name: e.Name()}
+		// The name is a file beside the DLLs; without one the id serves.
+		if data, err := fs.ReadFile(fsys, path.Join("payload", p.ID, "name")); err == nil {
+			if name := strings.TrimSpace(string(data)); name != "" {
+				p.Name = name
+			}
+		}
+		out = append(out, p)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
 func has(fsys fs.FS, variant string) bool {
-	if variant == "" {
+	if variant == "" || variant != path.Base(variant) {
 		return false
 	}
 	for _, name := range dlls {

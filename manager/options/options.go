@@ -74,6 +74,9 @@ type Config struct {
 	// PatchSource is where the patched DLLs come from: PatchEmbedded for
 	// those built into the manager, PatchManual for DLLSource.
 	PatchSource string `json:"patch_source"`
+	// Patch is the id of the built-in patch chosen (see pkg/dxvkembed).
+	// Empty, or one this manager does not hold, means its first.
+	Patch string `json:"patch"`
 	// DLLSource is the folder or .zip holding the patched d3d11.dll and
 	// dxgi.dll, chosen by hand.
 	DLLSource string `json:"dll_source"`

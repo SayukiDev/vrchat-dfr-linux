@@ -109,11 +109,12 @@ type App struct {
 	// archive of the patched DLLs is unpacked.
 	Find     func() []proton.Install
 	CacheDir string
-	// Embedded unpacks the DLLs built into the manager for a way of
-	// drawing and reports their folder, or dxvkembed.ErrNone. Clone copies
-	// a Proton and patches the copy. Both are the real ones unless a test
-	// sets others.
-	Embedded func(variant, cacheDir string) (string, error)
+	// Patches lists the patches built into the manager, and Embedded
+	// unpacks the DLLs of one and reports their folder, or
+	// dxvkembed.ErrNone. Clone copies a Proton and patches the copy. All
+	// are the real ones unless a test sets others.
+	Patches  func() []dxvkembed.Patch
+	Embedded func(id, cacheDir string) (string, error)
 	Clone    func(in proton.Install, name, srcDir string) (proton.Install, error)
 	// StartBridge and StopBridge run the bridge with the settings.
 	StartBridge func() error
@@ -151,11 +152,12 @@ type App struct {
 	// panelWidth is the dashboard panel's width shown, in meters.
 	panelWidth float64
 	// sourceIdx is the gaze source shown as chosen, an index of sources,
-	// variantIdx the way of drawing, an index of variants, and patchIdx
-	// where the DLLs come from, an index of patchSources.
+	// and variantIdx the way of drawing, an index of variants.
 	sourceIdx  int
 	variantIdx int
-	patchIdx   int
+	// patchChoice is the patch shown as chosen: the id of a built-in one,
+	// or patchManual.
+	patchChoice string
 	// The quad views' sliders, in percent and pixels.
 	quadScale, quadFocus, quadFocusScale, quadFade float64
 	// lastQVFR is the settings those drafts were filled from.
@@ -170,7 +172,7 @@ type App struct {
 }
 
 func New(opt *options.Options, st *state.Store) *App {
-	a := &App{opt: opt, st: st, Find: proton.Find, Embedded: dxvkembed.Extract,
+	a := &App{opt: opt, st: st, Find: proton.Find, Patches: dxvkembed.List, Embedded: dxvkembed.Extract,
 		Clone: func(in proton.Install, name, srcDir string) (proton.Install, error) { return in.Clone(name, srcDir) }}
 	a.loadDrafts()
 	return a
@@ -210,7 +212,40 @@ var sources = []string{options.SourceBridge, options.SourceSteamVR}
 
 var variants = []string{proton.VariantVRS, proton.VariantQVFR}
 
-var patchSources = []string{options.PatchEmbedded, options.PatchManual}
+// patchManual stands in the list of patches for DLLs chosen by hand. No
+// built-in patch has this id: ids are folder names.
+const patchManual = "/manual"
+
+// patchID is the id of the built-in patch to use: the one chosen, or the
+// manager's first when that one is not built in.
+func (a *App) patchID() string {
+	list := a.Patches()
+	for _, p := range list {
+		if p.ID == a.opt.Patch {
+			return p.ID
+		}
+	}
+	// The VRS patch is the one to start with.
+	for _, p := range list {
+		if p.ID == proton.VariantVRS {
+			return p.ID
+		}
+	}
+	if len(list) > 0 {
+		return list[0].ID
+	}
+	return ""
+}
+
+// patchName is what the built-in patch with this id is called.
+func (a *App) patchName(id string) string {
+	for _, p := range a.Patches() {
+		if p.ID == id {
+			return p.Name
+		}
+	}
+	return id
+}
 
 // variantLabel names a build of the patched DXVK.
 func variantLabel(v string) string {
@@ -261,7 +296,10 @@ func (a *App) loadDrafts() {
 	a.dllSource, a.bridgePath = o.DLLSource, o.Bridge.Path
 	a.qvfrPath = o.QVFRPath
 	a.variantIdx = indexOf(variants, o.Variant)
-	a.patchIdx = indexOf(patchSources, o.PatchSource)
+	a.patchChoice = patchManual
+	if o.PatchSource == options.PatchEmbedded {
+		a.patchChoice = a.patchID()
+	}
 	a.configPath, a.gazePath = o.ConfigPath, o.GazePath
 	a.fixation = o.Bridge.Distance
 	a.panelWidth = o.Overlay.Width
@@ -332,15 +370,14 @@ func (a *App) scan() {
 	}
 	a.scanning = true
 	source, cache, custom, find := a.opt.DLLSource, a.CacheDir, a.customProton, a.Find
-	variant, embedded, unpack := a.opt.Variant, a.opt.PatchSource == options.PatchEmbedded, a.Embedded
+	id, embedded, unpack := a.patchID(), a.opt.PatchSource == options.PatchEmbedded, a.Embedded
 	a.async(func() func() {
 		var (
 			src string
 			err error
 		)
 		if embedded {
-			// The build that draws the way chosen.
-			src, err = unpack(variant, cache)
+			src, err = unpack(id, cache)
 		} else {
 			// Chosen by hand, whichever build it is.
 			src, err = proton.Source(source, filepath.Join(cache, "manual"), "")
