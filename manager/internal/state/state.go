@@ -67,6 +67,10 @@ type Snapshot struct {
 	Direct    DirectStatus
 	DirectErr string
 
+	// EyeWidth and EyeHeight are the size SteamVR recommends for the image
+	// of one eye, zero while there is no session with it.
+	EyeWidth, EyeHeight int
+
 	// ConfigErr is why the live settings file could not be written, and
 	// QVFRErr the same for the quad-view build's control file.
 	ConfigErr string

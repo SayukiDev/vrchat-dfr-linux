@@ -87,6 +87,24 @@ type Config struct {
 	// file as the host sees it.
 	QVFR     qvfrconfig.Settings `json:"qvfr"`
 	QVFRPath string              `json:"qvfr_path"`
+	// QVFRAutoSize takes the size of the game's image for the quad views
+	// from SteamVR while it is up, in place of the one typed.
+	QVFRAutoSize bool `json:"qvfr_auto_size"`
+}
+
+// TakeEyeSize makes the size SteamVR gave for one eye that of the quad
+// views, where it is taken from SteamVR and is one they can have, and says
+// whether that changed anything.
+func (c *Config) TakeEyeSize(width, height int) bool {
+	if !c.QVFRAutoSize || width < 1 || height < 1 ||
+		width > qvfrconfig.EyeWidthMax || height > qvfrconfig.EyeHeightMax {
+		return false
+	}
+	if c.QVFR.EyeWidth == width && c.QVFR.EyeHeight == height {
+		return false
+	}
+	c.QVFR.EyeWidth, c.QVFR.EyeHeight = width, height
+	return true
 }
 
 // QuadView says the game is to draw in quad views.
@@ -109,12 +127,14 @@ func NewOptions(path string) *Options {
 			Variant:    proton.VariantVRS,
 			QVFR:       qvfrconfig.New(),
 			QVFRPath:   qvfrconfig.DefaultPath,
-			ConfigPath: dfrconfig.DefaultPath,
-			GazePath:   gazeshm.DefaultPath,
-			GazeSource: SourceBridge,
-			Bridge:     Bridge{Verbose: true},
-			DFR:        dfrconfig.New(),
-			Overlay:    NewOverlay(),
+			// SteamVR knows the size better than a number typed once.
+			QVFRAutoSize: true,
+			ConfigPath:   dfrconfig.DefaultPath,
+			GazePath:     gazeshm.DefaultPath,
+			GazeSource:   SourceBridge,
+			Bridge:       Bridge{Verbose: true},
+			DFR:          dfrconfig.New(),
+			Overlay:      NewOverlay(),
 		},
 	}
 }

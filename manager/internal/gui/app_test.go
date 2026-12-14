@@ -251,6 +251,35 @@ func TestQuadViewMode(t *testing.T) {
 		t.Fatalf("VRS settings reset too: %+v", a.opt.DFR)
 	}
 
+	// The size of the game's image is SteamVR's while that is on...
+	if !a.opt.QVFRAutoSize || !tt.HasText("SteamVR につながっていないので、前の値のままです。つながると取り込みます。") || tt.HasText("片目の幅 (px)") {
+		t.Fatalf("size from SteamVR, not connected: %v", tt.Texts())
+	}
+	a.st.Update(func(s *state.Snapshot) { s.EyeWidth, s.EyeHeight = 3120, 3408 })
+	a.opt.TakeEyeSize(3120, 3408) // what the app does as SteamVR gives a size
+	tt.Frame()
+	if !tt.HasText("片目の大きさ: 3120 × 3408 px") || !tt.HasText("SteamVR から取り込んだ値です。") {
+		t.Fatalf("size from SteamVR: %v", tt.Texts())
+	}
+	snapshot(t, tt, "dfr-qvfr")
+	// ...and reset keeps it, as it is not a setting of the page then.
+	click(t, tt, "初期値に戻す")
+	if a.opt.QVFR.EyeWidth != 3120 || a.opt.QVFR.EyeHeight != 3408 {
+		t.Fatalf("size after reset: %+v", a.opt.QVFR)
+	}
+	// ...and typed while it is off.
+	a.opt.QVFRAutoSize = false
+	tt.Frame()
+	if !tt.HasText("片目の幅 (px)") || tt.HasText("SteamVR から取り込んだ値です。") {
+		t.Fatalf("size by hand: %v", tt.Texts())
+	}
+	a.eyeWidth, a.eyeHeight = "2000", "2100"
+	tt.Frame()
+	click(t, tt, "大きさを適用")
+	if a.opt.QVFR.EyeWidth != 2000 || a.opt.QVFR.EyeHeight != 2100 {
+		t.Fatalf("size typed: %+v", a.opt.QVFR)
+	}
+
 	// The Proton still holds the VRS patch; another is put over it.
 	click(t, tt, "パッチ")
 	if !tt.HasText("Quad View に対応したパッチが当たっていません") || !tt.HasText("状態: パッチ済み (VRS)") {

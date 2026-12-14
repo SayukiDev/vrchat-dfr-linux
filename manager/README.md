@@ -46,7 +46,9 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   chosen, the page sets the resolution of the two views, the size of the
   sharp one and the image of the game they are used for, written to
   `/dev/shm/vrchat_qvfr_control`, which a running game reads again within a
-  second. See [quad views](../docs/qvfr.md).
+  second. The size of the game's image is taken from SteamVR while it is up,
+  and follows the resolution set there; turned off, it is typed by hand (as
+  it is with a runtime other than SteamVR). See [quad views](../docs/qvfr.md).
 
 Closing the window leaves the manager in the notification area, so the bridge
 and the dashboard panel keep running.

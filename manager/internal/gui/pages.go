@@ -366,6 +366,8 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 			// Of the way chosen: the other's settings are not on the page.
 			if a.opt.QuadView() {
 				a.opt.QVFR = qvfrconfig.New()
+				// The size is SteamVR's where it is taken from there.
+				a.opt.TakeEyeSize(snap.EyeWidth, snap.EyeHeight)
 				a.loadQVFR()
 			} else {
 				*d = dfrconfig.New()
@@ -505,24 +507,45 @@ func (a *App) qvfrCards(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	})
 
 	card(c, t, iconHeadset, "ゲームの描画先", "Quad View は、ここで指定した大きさとアンチエイリアスに一致する描画にだけ使われます。合っていないと何も変わりません。", func() {
-		ui.Row(c).FillWidth().Gap(8).Children(func() {
-			ui.Box(c).Grow(1).Basis(0).Children(func() { textField(c, t, &a.eyeWidth, "片目の幅 (px)", "") })
-			ui.Box(c).Grow(1).Basis(0).Children(func() { textField(c, t, &a.eyeHeight, "片目の高さ (px)", "") })
-		})
-		w, errW := strconv.Atoi(strings.TrimSpace(a.eyeWidth))
-		h, errH := strconv.Atoi(strings.TrimSpace(a.eyeHeight))
-		valid := errW == nil && errH == nil && w >= 1 && w <= qvfrconfig.EyeWidthMax && h >= 1 && h <= qvfrconfig.EyeHeightMax
-		if !valid {
-			meta(c, t, fmt.Sprintf("幅は 1〜%d、高さは 1〜%d の整数で指定します。", qvfrconfig.EyeWidthMax, qvfrconfig.EyeHeightMax))
-		}
-		meta(c, t, "SteamVR の「片目あたりの解像度」と同じ値です。VRChat のログ (DXVK_LOG_LEVEL=info) の QVFR skipped の行でも確認できます。")
-		actions(c, func() {
-			tonalButton(c, "大きさを適用").Disabled(!valid || (w == q.EyeWidth && h == q.EyeHeight)).OnClick(func() {
-				q.EyeWidth, q.EyeHeight = w, h
+		settingRow(c, t, "大きさを SteamVR から自動で取り込む", "SteamVR の「片目あたりの解像度」を使い、SteamVR で変えるとこちらも変わります。オフにすると手動で指定します。", func() {
+			if toggle(c, t, &a.opt.QVFRAutoSize) {
+				// Taken at once where SteamVR is up; otherwise when it is.
+				a.opt.TakeEyeSize(snap.EyeWidth, snap.EyeHeight)
 				a.apply(c)
 				a.loadQVFR()
-			})
+			}
 		})
+		if a.opt.QVFRAutoSize {
+			meta(c, t, fmt.Sprintf("片目の大きさ: %d × %d px", q.EyeWidth, q.EyeHeight))
+			switch {
+			case snap.EyeWidth > 0 && (snap.EyeWidth != q.EyeWidth || snap.EyeHeight != q.EyeHeight):
+				meta(c, t, fmt.Sprintf("SteamVR の大きさ (%d × %d px) は使える範囲の外なので、取り込んでいません。", snap.EyeWidth, snap.EyeHeight))
+			case snap.EyeWidth > 0:
+				meta(c, t, "SteamVR から取り込んだ値です。")
+			default:
+				meta(c, t, "SteamVR につながっていないので、前の値のままです。つながると取り込みます。")
+			}
+			meta(c, t, "VRChat が実際に描く大きさと違う場合は、オフにして、VRChat のログ (DXVK_LOG_LEVEL=info) の QVFR skipped の行にある大きさを指定してください。")
+		} else {
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				ui.Box(c).Grow(1).Basis(0).Children(func() { textField(c, t, &a.eyeWidth, "片目の幅 (px)", "") })
+				ui.Box(c).Grow(1).Basis(0).Children(func() { textField(c, t, &a.eyeHeight, "片目の高さ (px)", "") })
+			})
+			w, errW := strconv.Atoi(strings.TrimSpace(a.eyeWidth))
+			h, errH := strconv.Atoi(strings.TrimSpace(a.eyeHeight))
+			valid := errW == nil && errH == nil && w >= 1 && w <= qvfrconfig.EyeWidthMax && h >= 1 && h <= qvfrconfig.EyeHeightMax
+			if !valid {
+				meta(c, t, fmt.Sprintf("幅は 1〜%d、高さは 1〜%d の整数で指定します。", qvfrconfig.EyeWidthMax, qvfrconfig.EyeHeightMax))
+			}
+			meta(c, t, "SteamVR の「片目あたりの解像度」と同じ値です。VRChat のログ (DXVK_LOG_LEVEL=info) の QVFR skipped の行でも確認できます。")
+			actions(c, func() {
+				tonalButton(c, "大きさを適用").Disabled(!valid || (w == q.EyeWidth && h == q.EyeHeight)).OnClick(func() {
+					q.EyeWidth, q.EyeHeight = w, h
+					a.apply(c)
+					a.loadQVFR()
+				})
+			})
+		}
 		before := q.Samples
 		selectField(c, t, &q.Samples, "アンチエイリアス (MSAA)", sampleOptions)
 		if q.Samples != before {

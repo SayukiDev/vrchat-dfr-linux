@@ -107,6 +107,16 @@ value out of range would have DXVK refuse the rest too. Nothing tells DXVK to
 read it; it does every quarter second. The settings are those of the page
 only; the SteamVR dashboard panel does not show them.
 
+The size of the game's image is one of them, and with `qvfr_auto_size` (on
+unless turned off) it is not typed: the SteamVR session asks
+`IVRSystem::GetRecommendedRenderTargetSize` once a second and puts the
+answer in the state, and the app makes it the size of the settings when it
+differs, window open or not. The session, otherwise only there for the
+panel or for gaze from SteamVR, is kept for this too while quad views are
+chosen. It is the size SteamVR recommends: a game that draws at another has
+the setting turned off and the size typed. Without SteamVR the last size
+stays.
+
 ## Live settings
 
 The manager keeps the settings in `~/.config/DFR-Manager/settings.json` and

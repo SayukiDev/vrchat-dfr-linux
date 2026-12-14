@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"dfrmanager/internal/gui"
@@ -168,6 +169,7 @@ func (a *App) ready() {
 
 	a.followConfig()
 	a.followQVFR()
+	a.followEyeSize()
 	a.bridge.Changed = a.bridgeChanged
 	go a.watchGaze()
 
@@ -269,6 +271,32 @@ func (a *App) followConfig() {
 		slog.Warn("設定ファイルを書き込めません", "path", a.opt.ConfigPath, "err", err)
 	}
 	a.opt.AddHook(write)
+}
+
+// followEyeSize takes the size of the game's image for the quad views from
+// SteamVR, as it connects and as the resolution is changed there, where the
+// settings say to. The window may be shut, so this is not the window's to do.
+func (a *App) followEyeSize() {
+	var seen atomic.Int64
+	a.st.Subscribe(func() {
+		// Called for every change of the state, gaze included, from the
+		// goroutine that made it: only a new size goes further.
+		s := a.st.Get()
+		size := int64(s.EyeWidth)<<32 | int64(s.EyeHeight)
+		if seen.Swap(size) == size || size == 0 {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if !a.opt.TakeEyeSize(s.EyeWidth, s.EyeHeight) {
+				return
+			}
+			slog.Info("SteamVR から描画先の大きさを取り込みました", "width", s.EyeWidth, "height", s.EyeHeight)
+			if err := a.opt.Apply(); err != nil {
+				slog.Warn("設定を適用できません", "err", err)
+			}
+			a.ui.Invalidate()
+		})
+	})
 }
 
 // followQVFR writes the quad-view build's control file as the manager starts
