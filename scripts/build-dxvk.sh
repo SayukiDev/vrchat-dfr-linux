@@ -2,10 +2,29 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source_dir="${DXVK_SOURCE_DIR:-$repo_dir/.work/dxvk}"
-out_dir="${DXVK_OUTPUT_DIR:-$repo_dir/dist/dxvk}"
+variant="${DXVK_VARIANT:-vrs}"
 
-if [[ ! -d "$source_dir/.git" ]]; then
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --qvfr) variant=qvfr ;;
+    *) echo "Usage: $0 [--qvfr]" >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# The experimental quad-view build has a source tree and an output of its
+# own, so the two builds never replace each other.
+case "$variant" in
+  vrs)  suffix="" ;;
+  qvfr) suffix="-qvfr" ;;
+  *) echo "Unknown DXVK_VARIANT: $variant" >&2; exit 2 ;;
+esac
+
+source_dir="${DXVK_SOURCE_DIR:-$repo_dir/.work/dxvk$suffix}"
+out_dir="${DXVK_OUTPUT_DIR:-$repo_dir/dist/dxvk$suffix}"
+
+# A worktree has a .git file, not a folder.
+if [[ ! -e "$source_dir/.git" ]]; then
   echo "DXVK source not found: $source_dir" >&2
   echo "Clone the exact upstream revision used for your working tree, then set DXVK_SOURCE_DIR." >&2
   exit 1
