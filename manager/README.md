@@ -9,9 +9,8 @@ Go with [MyGo](https://github.com/egoist/mygo) and
 - **Patch** – finds the Proton installs on the machine (Steam's own, the
   compatibility tools in your home and those of system packages), shows which
   hold the patched DXVK, and patches, updates or restores them. The patches
-  are built into the manager and the one to apply is chosen from a list (VRS,
-  or VRS + Quad View); a folder or `.zip` of others can be chosen by hand
-  instead. Proton's own `d3d11.dll` and `dxgi.dll` are kept in
+  are built into the manager, and the button that patches opens the list to
+  choose from (VRS, VRS + Quad View, or a folder or `.zip` of other DLLs). Proton's own `d3d11.dll` and `dxgi.dll` are kept in
   `.dfr-backup/` beside them. A Proton owned by root (e.g. `proton-cachyos`
   from pacman) is changed through `pkexec`.
 - **Copy and patch** – copies a Proton to your compatibility tools as
@@ -42,8 +41,8 @@ Go with [MyGo](https://github.com/egoist/mygo) and
 - **Quad views (experimental)** – the DFR settings page chooses between VRS
   and drawing in quad views. The choice decides the launch options, so after
   changing it, paste them again and restart the game. Quad views need the
-  "VRS + Quad View" patch in the Proton, chosen on the patch page; the
-  manager says so when the patch chosen cannot draw them. With quad views
+  "VRS + Quad View" patch in the Proton; the manager says so when no
+  patched Proton holds it. With quad views
   chosen, the page sets the resolution of the two views, the size of the
   sharp one and the image of the game they are used for, written to
   `/dev/shm/vrchat_qvfr_control`, which a running game reads again within a
@@ -74,7 +73,7 @@ scripts/build-manager.sh
 ```
 
 Run from a checkout, it picks up `dist/dxvk` and `dist/gaze/openxr-gaze-bridge`
-as the DLLs chosen by hand and the bridge once they are built. Settings are
+as where choosing DLLs by hand starts and as the bridge once they are built. Settings are
 kept in `~/.config/DFR-Manager/settings.json`.
 
 Screenshots of every page are written by the tests with

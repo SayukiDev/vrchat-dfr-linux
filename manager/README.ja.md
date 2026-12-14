@@ -9,8 +9,8 @@
 - **パッチ** – マシンにある Proton (Steam のもの、ホームにある互換ツール、
   システムのパッケージのもの) を探し、どれにパッチ済みの DXVK が入っているかを示して、
   パッチを当てる、更新する、元に戻す、ができます。パッチはマネージャーに埋め込まれて
-  いて、当てるものを一覧 (VRS、VRS + Quad View) から選びます。代わりに、別の DLL が
-  入ったフォルダか `.zip` を手動で選ぶこともできます。Proton のもとの `d3d11.dll` と `dxgi.dll` は、その隣の `.dfr-backup/` に
+  いて、当てるボタンを押すと出る一覧 (VRS、VRS + Quad View、または別の DLL が入った
+  フォルダか `.zip`) から、当てるものをその場で選びます。Proton のもとの `d3d11.dll` と `dxgi.dll` は、その隣の `.dfr-backup/` に
   残します。root が持つ Proton (pacman の `proton-cachyos` など) は `pkexec` を通して
   変えます。
 - **コピーしてパッチ** – Proton を `<名前>-DFR` という名前でホームの互換ツールに
@@ -38,9 +38,9 @@
 - **起動オプション** – VRChat の起動オプションに入れる行を、コピーできる形で出します。
 - **Quad View (実験的)** – DFR 設定のページで、VRS と Quad View のどちらで描くかを
   選びます。この選択で起動オプションが決まるので、変えたあとは起動オプションを
-  貼り直して、ゲームを起動し直してください。Quad View には、パッチのページで選ぶ
-  「VRS + Quad View」のパッチが Proton に入っている必要があります。選んでいるパッチが
-  対応していないときは、その旨を表示します。Quad View を選ぶと、同じページで 2 枚の解像度、細かく描く範囲、対象にする
+  貼り直して、ゲームを起動し直してください。Quad View には、「VRS + Quad View」の
+  パッチが Proton に入っている必要があります。パッチ済みの Proton のどれにも入って
+  いないときは、その旨を表示します。Quad View を選ぶと、同じページで 2 枚の解像度、細かく描く範囲、対象にする
   ゲームの描画先を変えられます。値は `/dev/shm/vrchat_qvfr_control` に書かれ、
   実行中のゲームは 1 秒以内に読み直します。くわしくは [Quad View](../docs/qvfr.md) を
   見てください。
@@ -70,7 +70,8 @@ scripts/build-manager.sh
 ```
 
 チェックアウトから動かすと、ビルド済みなら `dist/dxvk` と
-`dist/gaze/openxr-gaze-bridge` を、手動で選ぶ DLL とブリッジとして使います。設定は
+`dist/gaze/openxr-gaze-bridge` を、DLL を手動で選ぶときの最初の場所とブリッジとして
+使います。設定は
 `~/.config/DFR-Manager/settings.json` に保存されます。
 
 各ページのスクリーンショットは、

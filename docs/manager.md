@@ -48,11 +48,11 @@ Package-managed Protons are overwritten by their next update.
 
 The patches are built into the manager (`pkg/dxvkembed`, a `go:embed` of
 `payload/<id>/`: both DLLs packed with gzip, and `name`, what the window
-calls the patch). The manager lists every folder there that holds both DLLs,
-and the one to apply is chosen on the patch page and kept as a setting
-(`patch`): another patch is another folder, with nothing else to change. A
-patch named in the settings that this manager does not hold falls back to
-the VRS one.
+calls the patch). The manager lists every folder there that holds both DLLs:
+another patch is another folder, with nothing else to change. Which to apply
+is not a setting. The button that patches a Proton, or copies and patches
+it, opens the list, and the choice is made there, each time and for that
+Proton.
 `scripts/build-manager.sh` strips them, packs them with gzip and puts them
 there before building; they are not kept in git, and a plain `go build` gives
 a manager that holds none and says so. On use they are unpacked once under the
@@ -60,9 +60,10 @@ cache folder, to a folder named after a hash of what it holds, so a newer
 manager never patches with an older one's DLLs. That folder is the source
 given to the operations above, the `pkexec` helper included.
 
-The other source (`patch_source` = `manual`) is a folder or `.zip` chosen by
-hand (`dll_source`), taken as whichever build it is. Settings from before the
-DLLs were built in that name a folder keep using it.
+The same list ends with a folder or a `.zip` chosen by hand, taken as
+whichever patch it is; `dll_source` only remembers where the choosing starts
+next time. A Proton's card names the built-in patch it holds by comparing
+hashes with each, and calls anything else another build.
 
 ### Copy and patch
 
@@ -88,12 +89,12 @@ the folder or archive given as the source.
 Which way the game draws is chosen on the DFR settings page and kept as a
 setting (`variant`). It is chosen there and not live because VRS is turned on
 by `DXVK_GAZE_VRS=1`, which DXVK reads once at startup: changing the way
-means new launch options and a restart of the game in any case. The patch is
-a choice of its own and does not follow this one: there may be more patches
-than ways of drawing. A patch chosen that cannot draw in quad views while
-those are chosen is warned about on both pages. A Proton holding another
-patch than the one chosen says so, and patching replaces it: the originals
-kept in `.dfr-backup/` are Proton's own, whichever patch went over them.
+means new launch options and a restart of the game in any case. The patch
+does not follow this choice: there may be more patches than ways of drawing.
+With quad views chosen and Protons patched but none with a patch that can
+draw them, both pages say so. Patching over another patch replaces it: the
+originals kept in `.dfr-backup/` are Proton's own, whichever patch went over
+them.
 
 The launch options follow the choice: those of VRS, or `DXVK_QVFR=1` (and
 `DXVK_QVFR_CONTROL_FILE` for a control file elsewhere) for quad views.

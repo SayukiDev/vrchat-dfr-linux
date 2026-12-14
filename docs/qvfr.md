@@ -46,8 +46,8 @@ top of the gaze patch and does not apply alone. Releases carry the build as
 ## Using it
 
 Put the DLLs in a Proton like those of the VRS build, with the manager
-(choose the "VRS + Quad View" patch on its patch page and apply it, then
-"Quad View" as the way on its DFR settings page) or with `scripts/install-dxvk.sh --dxvk-from dist/dxvk-qvfr`.
+(patch on its patch page, choosing "VRS + Quad View" from the list, then
+choose "Quad View" as the way on its DFR settings page) or with `scripts/install-dxvk.sh --dxvk-from dist/dxvk-qvfr`.
 Then put this in VRChat's launch options:
 
     DXVK_QVFR=1 %command%
