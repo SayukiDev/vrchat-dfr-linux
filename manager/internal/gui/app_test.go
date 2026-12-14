@@ -4,6 +4,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,12 +114,18 @@ func TestInstallAndRestore(t *testing.T) {
 	if !tt.HasText("GE-Proton") || !tt.HasText("状態: パッチなし (Proton 標準の DXVK)") {
 		t.Fatalf("patch page: %v", tt.Texts())
 	}
+	// What to patch with is chosen when patching.
 	click(t, tt, "GE-Proton: パッチを当てる")
+	if a.patchedCount() != 0 || !tt.HasText("VRS + Quad View") || !tt.HasText("zip から選ぶ…") {
+		t.Fatalf("list of patches: %v", tt.Texts())
+	}
+	snapshot(t, tt, "install-menu")
+	click(t, tt, "VRS")
 	data, _ := os.ReadFile(filepath.Join(target, "d3d11.dll"))
 	if string(data) != "GazeVRS: init" {
 		t.Fatalf("d3d11.dll = %q", data)
 	}
-	if !tt.HasText("状態: パッチ済み (VRS、最新)") || a.patchedCount() != 1 {
+	if !tt.HasText("状態: パッチ済み (VRS)") || a.patchedCount() != 1 {
 		t.Fatalf("after install: %v", tt.Texts())
 	}
 	snapshot(t, tt, "install")
@@ -203,24 +210,24 @@ func TestQuadViewMode(t *testing.T) {
 	}
 	click(t, tt, "パッチ")
 	click(t, tt, "GE-Proton: パッチを当てる")
+	click(t, tt, "VRS")
 
-	// The way of drawing is chosen with its settings, not with the patch.
+	// The way of drawing is chosen with its settings, and leaves the patch
+	// alone: it only says that none in a Proton fits.
 	click(t, tt, "DFR 設定")
 	if !tt.HasText("解像度の範囲") || tt.HasText("ゲームの描画先") {
 		t.Fatalf("VRS settings: %v", tt.Texts())
 	}
 	click(t, tt, "Quad View (実験的)")
-	// The way chosen leaves the patch chosen alone, and says it does not fit.
-	if !a.opt.QuadView() || a.srcVariant != proton.VariantVRS {
-		t.Fatalf("variant = %q, patch = %q", a.opt.Variant, a.srcVariant)
+	if !a.opt.QuadView() {
+		t.Fatalf("variant = %q", a.opt.Variant)
 	}
-	if !tt.HasText("いま選んでいるパッチは Quad View に対応していません。「パッチ」で対応したパッチを選んで当ててください。") {
-		t.Fatalf("patch without quad views: %v", tt.Texts())
+	if !tt.HasText("Quad View に対応したパッチが当たった Proton がありません。「パッチ」で対応したパッチを当ててください。") {
+		t.Fatalf("no patch for quad views: %v", tt.Texts())
 	}
 	if tt.HasText("解像度の範囲") || !tt.HasText("ゲームの描画先") || !tt.HasText("実験的な機能です") {
 		t.Fatalf("quad-view settings: %v", tt.Texts())
 	}
-	snapshot(t, tt, "dfr-qvfr")
 	want := "DXVK_QVFR=1 DXVK_QVFR_CONTROL_FILE='" + qvfrconfig.WinePath(a.opt.QVFRPath) + "' %command%"
 	if got := a.launchOptions(); got != want {
 		t.Fatalf("launch options:\n got %s\nwant %s", got, want)
@@ -244,75 +251,79 @@ func TestQuadViewMode(t *testing.T) {
 		t.Fatalf("VRS settings reset too: %+v", a.opt.DFR)
 	}
 
-	// The patch is chosen on its own page, from those built in.
+	// The Proton still holds the VRS patch; another is put over it.
 	click(t, tt, "パッチ")
-	if !tt.HasText("このパッチは Quad View に対応していません") || !tt.HasText("状態: パッチ済み (VRS、最新)") {
+	if !tt.HasText("Quad View に対応したパッチが当たっていません") || !tt.HasText("状態: パッチ済み (VRS)") {
 		t.Fatalf("VRS patch for quad views: %v", tt.Texts())
 	}
-	click(t, tt, "VRS (埋め込み)")
-	click(t, tt, "VRS + Quad View (埋め込み)")
-	if a.opt.Patch != "qvfr" || a.srcVariant != proton.VariantQVFR || a.opt.PatchSource != options.PatchEmbedded {
-		t.Fatalf("patch = %q (%q)", a.opt.Patch, a.srcVariant)
-	}
-	if tt.HasText("このパッチは Quad View に対応していません") || !tt.HasText("状態: パッチ済み (VRS。選んだパッチとは別です)") {
-		t.Fatalf("other patch installed: %v", tt.Texts())
-	}
-	snapshot(t, tt, "install-qvfr")
-	click(t, tt, "GE-Proton: 入れ替える")
+	click(t, tt, "GE-Proton: パッチを変える")
+	click(t, tt, "VRS + Quad View")
 	data, _ = os.ReadFile(filepath.Join(target, "d3d11.dll"))
 	if !strings.Contains(string(data), "QVFR rendering enabled") {
 		t.Fatalf("d3d11.dll = %q", data)
 	}
-	if !tt.HasText("状態: パッチ済み (VRS + Quad View、最新)") {
+	if tt.HasText("Quad View に対応したパッチが当たっていません") || !tt.HasText("状態: パッチ済み (VRS + Quad View)") {
 		t.Fatalf("after change: %v", tt.Texts())
+	}
+	snapshot(t, tt, "install-qvfr")
+	// The originals kept are still Proton's own.
+	click(t, tt, "GE-Proton を元に戻す")
+	if data, _ = os.ReadFile(filepath.Join(target, "d3d11.dll")); string(data) != "original" {
+		t.Fatalf("restored d3d11.dll = %q", data)
+	}
+	click(t, tt, "DFR 設定")
+	if tt.HasText("Quad View に対応したパッチが当たった Proton がありません。「パッチ」で対応したパッチを当ててください。") {
+		t.Fatalf("nothing patched is not a wrong patch: %v", tt.Texts())
 	}
 }
 
-func TestPatchSources(t *testing.T) {
+func TestPatchByHand(t *testing.T) {
 	a, tt, target := fixture(t)
 	root := filepath.Dir(filepath.Dir(a.opt.ConfigPath + "/x"))
+	chosen, asked := "", PickKind(-1)
+	a.Pick = func(kind PickKind, current string) (string, bool) {
+		asked = kind
+		return chosen, chosen != ""
+	}
 	click(t, tt, "パッチ")
-	if a.srcDir != filepath.Join(root, "dist/dxvk") || tt.HasText("DLL の場所") {
-		t.Fatalf("embedded: %q: %v", a.srcDir, tt.Texts())
-	}
 
-	// A patch this manager does not hold is not asked for: its first is.
-	a.opt.Patch = "gone"
-	if a.patchID() != "vrs" {
-		t.Fatalf("patch = %q", a.patchID())
-	}
-	a.opt.Patch = ""
-
-	// A patch that cannot be unpacked says so, and one is chosen by hand.
-	a.Embedded = func(string, string) (string, error) { return "", dxvkembed.ErrNone }
-	click(t, tt, "再スキャン")
-	if !tt.HasText("埋め込まれたパッチを使えません") || a.srcDir != "" {
-		t.Fatalf("no DLLs built in: %v", tt.Texts())
-	}
-	click(t, tt, "VRS (埋め込み)")
-	click(t, tt, "手動で選ぶ (フォルダ / zip)")
-	if a.opt.PatchSource != options.PatchManual || !tt.HasText("DLL の場所") || !tt.HasText("パッチ版 DXVK が見つかりません") {
-		t.Fatalf("manual, nothing chosen: %v", tt.Texts())
-	}
-	// By hand, either build is taken as it is.
-	a.dllSource = filepath.Join(root, "dist/dxvk-qvfr")
-	tt.Frame()
-	click(t, tt, "適用")
-	if a.srcDir != a.dllSource || a.srcVariant != proton.VariantQVFR {
-		t.Fatalf("manual: %q %q", a.srcDir, a.srcVariant)
-	}
+	// Nothing chosen changes nothing.
 	click(t, tt, "GE-Proton: パッチを当てる")
+	click(t, tt, "フォルダから選ぶ…")
+	if asked != PickFolder || a.patchedCount() != 0 {
+		t.Fatalf("asked %v, patched %d", asked, a.patchedCount())
+	}
+	// A folder that holds no patched DLLs is refused, and says so.
+	chosen = filepath.Join(root, "GE-Proton")
+	click(t, tt, "GE-Proton: パッチを当てる")
+	click(t, tt, "フォルダから選ぶ…")
+	if a.patchedCount() != 0 || !tt.HasText("GE-Proton を変更できませんでした") {
+		t.Fatalf("folder without DLLs: %v", tt.Texts())
+	}
+	// DLLs chosen by hand are taken as whichever patch they are.
+	chosen = filepath.Join(root, "dist/dxvk-qvfr")
+	click(t, tt, "GE-Proton: パッチを当てる")
+	click(t, tt, "フォルダから選ぶ…")
 	data, _ := os.ReadFile(filepath.Join(target, "d3d11.dll"))
 	if !strings.Contains(string(data), "QVFR rendering enabled") {
 		t.Fatalf("d3d11.dll = %q", data)
 	}
-	// A build that cannot draw the way chosen is warned about.
-	a.opt.Variant = proton.VariantQVFR
-	a.dllSource = filepath.Join(root, "dist/dxvk")
-	tt.Frame()
-	click(t, tt, "適用")
-	if !tt.HasText("このパッチは Quad View に対応していません") {
-		t.Fatalf("VRS build for quad views: %v", tt.Texts())
+	// They are those of a built-in patch here, and named as it.
+	if !tt.HasText("状態: パッチ済み (VRS + Quad View)") || a.opt.DLLSource != chosen {
+		t.Fatalf("after patch by hand (%q): %v", a.opt.DLLSource, tt.Texts())
+	}
+
+	// A manager with no patches built in has only the choice by hand, and
+	// calls what a Proton holds another build.
+	a.Patches = func() []dxvkembed.Patch { return nil }
+	click(t, tt, "再スキャン")
+	if !tt.HasText("このマネージャーにはパッチが埋め込まれていません") ||
+		!tt.HasText("状態: パッチ済み (VRS + Quad View。このマネージャーのものとは別のビルド)") {
+		t.Fatalf("no patches built in: %v", tt.Texts())
+	}
+	click(t, tt, "GE-Proton: パッチを変える")
+	if slices.Contains(tt.Texts(), "VRS") || !tt.HasText("zip から選ぶ…") {
+		t.Fatalf("list without patches: %v", tt.Texts())
 	}
 }
 
@@ -321,9 +332,10 @@ func TestCopyAndPatch(t *testing.T) {
 	root := filepath.Dir(filepath.Dir(a.opt.ConfigPath + "/x"))
 	click(t, tt, "パッチ")
 	click(t, tt, "GE-Proton: コピーしてパッチ")
+	click(t, tt, "VRS + Quad View")
 	copied := filepath.Join(root, "compatibilitytools.d", "GE-Proton-DFR")
 	data, _ := os.ReadFile(filepath.Join(copied, "files/lib/wine/dxvk/x86_64-windows", "d3d11.dll"))
-	if string(data) != "GazeVRS: init" {
+	if !strings.Contains(string(data), "QVFR rendering enabled") {
 		t.Fatalf("copy's d3d11.dll = %q", data)
 	}
 	vdf, _ := os.ReadFile(filepath.Join(copied, "compatibilitytool.vdf"))
@@ -340,6 +352,7 @@ func TestCopyAndPatch(t *testing.T) {
 	}
 	// A second copy under the same name is refused, and says so.
 	click(t, tt, "GE-Proton: コピーしてパッチ")
+	click(t, tt, "VRS")
 	if !tt.HasText("GE-Proton をコピーできませんでした") {
 		t.Fatalf("second copy: %v", tt.Texts())
 	}

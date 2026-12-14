@@ -176,61 +176,19 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 		outlinedButton(c, "再スキャン").Icon(iconRefresh).Disabled(a.scanning).OnClick(a.scan)
 	})
 
-	quad := a.opt.QuadView()
-	manual := a.opt.PatchSource == options.PatchManual
-
 	switch {
-	case a.srcErr != "" && manual:
-		banner(c, t, bannerWarning, "パッチ版 DXVK が見つかりません",
-			"d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
-	case a.srcErr != "":
-		banner(c, t, bannerWarning, "埋め込まれたパッチを使えません",
-			a.srcErr+"。下で「手動で選ぶ」を選び、DLL の場所を指定してください。")
-	case quad && a.srcVariant == proton.VariantVRS:
-		banner(c, t, bannerWarning, "このパッチは Quad View に対応していません",
-			"DFR 設定の方式が Quad View になっています。Quad View を使うなら、Quad View に対応したパッチを選んでください。")
 	case a.scanned && len(a.protons) == 0:
 		banner(c, t, bannerWarning, "Proton が見つかりません", "Steam で Proton を入れるか、下で Proton のフォルダを指定してください。")
+	case a.scanned && len(a.patchDirs) == 0:
+		banner(c, t, bannerWarning, "このマネージャーにはパッチが埋め込まれていません",
+			"「パッチを当てる」から、d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip を選んでください。")
+	case a.opt.QuadView() && !a.quadReady():
+		banner(c, t, bannerWarning, "Quad View に対応したパッチが当たっていません",
+			"DFR 設定の方式が Quad View になっています。VRChat に使う Proton に、Quad View に対応したパッチを当ててください。")
 	default:
 		banner(c, t, bannerInfo, "Proton の DXVK にパッチを当てます",
-			"d3d11.dll と dxgi.dll をパッチ版に置き換え、元のファイルは同じ場所に保管します。Proton を更新すると元に戻るので、そのときは当て直してください。")
+			"「パッチを当てる」で当てるパッチを選びます。d3d11.dll と dxgi.dll をパッチ版に置き換え、元のファイルは同じ場所に保管します。Proton を更新すると元に戻るので、そのときは当て直してください。")
 	}
-
-	card(c, t, iconFolder, "パッチ版 DXVK", "Proton に当てる d3d11.dll と dxgi.dll です。", func() {
-		var opts []mayu.SelectOption[string]
-		for _, p := range a.Patches() {
-			opts = append(opts, mayu.SelectOption[string]{Value: p.ID, Label: p.Name + " (埋め込み)"})
-		}
-		opts = append(opts, mayu.SelectOption[string]{Value: patchManual, Label: "手動で選ぶ (フォルダ / zip)"})
-		before := a.patchChoice
-		selectField(c, t, &a.patchChoice, "当てるパッチ", opts)
-		if a.patchChoice != before {
-			if a.patchChoice == patchManual {
-				a.opt.PatchSource = options.PatchManual
-			} else {
-				a.opt.PatchSource, a.opt.Patch = options.PatchEmbedded, a.patchChoice
-			}
-			a.apply(c)
-			a.scan()
-		}
-		if !manual {
-			meta(c, t, "マネージャーに入っているパッチです。Quad View を使うには、Quad View に対応したパッチを選びます。")
-		} else {
-			a.pathField(c, t, &a.dllSource, "DLL の場所", PickFolder)
-			actions(c, func() {
-				tonalButton(c, "適用").Disabled(a.dllSource == a.opt.DLLSource).OnClick(func() {
-					a.opt.DLLSource = strings.TrimSpace(a.dllSource)
-					a.dllSource = a.opt.DLLSource
-					a.apply(c)
-					a.scan()
-				})
-				textButton(c, "zip を選ぶ…").Disabled(a.picking).OnClick(func() { a.pick(PickFile, &a.dllSource) })
-			})
-		}
-		if a.srcDir != "" {
-			meta(c, t, "使用中: "+variantLabel(a.srcVariant)+"  "+a.srcDir)
-		}
-	})
 
 	for _, p := range a.protons {
 		a.protonCard(c.Key(p.Target), t, p)
@@ -261,6 +219,36 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 		})
 }
 
+// patchMenu is the list a card's button opens to choose what to patch with:
+// the patches built in, and DLLs from a folder or an archive.
+func (a *App) patchMenu(c *ui.Context, anchor ui.Element, p found, copy bool) {
+	key := p.Target + "/patch"
+	if copy {
+		key = p.Target + "/copy"
+	}
+	open := a.menu(key)
+	if anchor.Clicked() && !anchor.IsDisabled() {
+		*open = true
+	}
+	mayu.Menu(c.Key(key), anchor, open, func(m *mayu.MenuPanel) {
+		for _, patch := range a.patches {
+			dir := a.patchDirs[patch.ID]
+			m.Item(patch.Name, mayu.MenuItemOptions{Icon: iconDownload, Disabled: dir == "", OnClick: func() {
+				a.patch(c, p.Install, copy, func() (string, error) { return dir, nil })
+			}})
+		}
+		if len(a.patches) > 0 {
+			m.Divider()
+		}
+		m.Item("フォルダから選ぶ…", mayu.MenuItemOptions{Icon: iconFolder, OnClick: func() {
+			a.patchFrom(c, p.Install, copy, PickFolder)
+		}})
+		m.Item("zip から選ぶ…", mayu.MenuItemOptions{Icon: iconFolder, OnClick: func() {
+			a.patchFrom(c, p.Install, copy, PickFile)
+		}})
+	})
+}
+
 // protonCard is one Proton: what its DXVK is, and what can be done to it.
 func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 	st := p.status
@@ -268,14 +256,10 @@ func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 	switch {
 	case st.Err != "":
 		state = "確認できません: " + st.Err
-	case st.Patched && st.Current:
-		state = "パッチ済み (" + variantLabel(st.Variant) + "、最新)"
-	case st.Patched && a.srcVariant != "" && st.Variant != a.srcVariant:
-		state = "パッチ済み (" + variantLabel(st.Variant) + "。選んだパッチとは別です)"
-	case st.Patched && a.srcDir != "":
-		state = "パッチ済み (" + variantLabel(st.Variant) + "。使用中の DLL とは別のビルド)"
+	case st.Patched && p.patch != "":
+		state = "パッチ済み (" + a.patchName(p.patch) + ")"
 	case st.Patched:
-		state = "パッチ済み (" + variantLabel(st.Variant) + ")"
+		state = "パッチ済み (" + variantLabel(st.Variant) + "。このマネージャーのものとは別のビルド)"
 	case st.Backup:
 		state = "パッチなし (Proton の更新で元に戻りました)"
 	}
@@ -288,34 +272,26 @@ func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 		if st.Patched && !st.Backup {
 			meta(c, t, "元の DLL の保管がありません。元に戻すには Proton を入れ直してください。")
 		}
-		busy := a.working != ""
+		busy := a.working != "" || a.picking
 		actions(c, func() {
 			if a.working == p.Target {
 				meta(c, t, "処理しています… (コピーには時間がかかることがあります)")
 				return
 			}
+			// What to patch with is chosen from the list the button opens.
 			label := "パッチを当てる"
 			if st.Patched {
-				label = "当て直す"
-				if !st.Current && a.srcDir != "" {
-					label = "更新"
-				}
-				if a.srcVariant != "" && st.Variant != a.srcVariant {
-					label = "入れ替える"
-				}
+				label = "パッチを変える"
 			}
-			src := a.srcDir
-			install := filledButton(c, label).Icon(iconDownload).Disabled(busy || src == "" || (st.Patched && st.Current))
+			install := filledButton(c, label).Icon(iconDownload).Disabled(busy)
 			install.Element.Label(p.Name + ": " + label)
-			install.OnClick(func() {
-				a.change(c, p.Install, " にパッチを当てました", func() error { return p.Install.Install(src) })
-			})
+			a.patchMenu(c, install.Element, p, false)
 			// A Proton already made for this is patched in place.
 			if !strings.HasSuffix(p.Name, proton.CloneSuffix) {
-				dup := tonalButton(c, "コピーしてパッチ").Icon(iconCopy).Disabled(busy || src == "")
+				dup := tonalButton(c, "コピーしてパッチ").Icon(iconCopy).Disabled(busy)
 				dup.Element.Label(p.Name + ": コピーしてパッチ")
 				mayu.Tooltip(c, dup.Element, "この Proton は変えずに、"+proton.CloneName(p.Name)+" という名前のコピーを作ってパッチを当てます。")
-				dup.OnClick(func() { a.clone(c, p.Install, src) })
+				a.patchMenu(c, dup.Element, p, true)
 			}
 			if st.Patched && st.Backup {
 				undo := outlinedButton(c, "元に戻す").Icon(iconUndo).Disabled(busy)
@@ -372,8 +348,8 @@ func (a *App) modeCard(c *ui.Context, t *theme.Theme) {
 		} else {
 			meta(c, t, "視線から離れた部分のシェーディングレートを下げます。通常はこちらを使います。")
 		}
-		if a.opt.QuadView() && a.srcVariant == proton.VariantVRS {
-			meta(c, t, "いま選んでいるパッチは Quad View に対応していません。「パッチ」で対応したパッチを選んで当ててください。")
+		if a.opt.QuadView() && !a.quadReady() {
+			meta(c, t, "Quad View に対応したパッチが当たった Proton がありません。「パッチ」で対応したパッチを当ててください。")
 		}
 		meta(c, t, "方式を変えたら、起動オプションを貼り直してから VRChat を起動し直してください。Proton に入っているパッチが方式に対応している必要があります。")
 		actions(c, func() {

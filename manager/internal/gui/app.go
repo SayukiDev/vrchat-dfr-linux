@@ -3,6 +3,7 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,6 +75,9 @@ const saveDelay = 400 * time.Millisecond
 type found struct {
 	proton.Install
 	status proton.Status
+	// patch is the id of the built-in patch whose DLLs the Proton holds,
+	// empty when it holds none of them.
+	patch string
 }
 
 // App is the window's state.
@@ -126,21 +130,23 @@ type App struct {
 	// The Protons found, the folder of the patched DLLs to install, and
 	// why there is none.
 	protons []found
-	srcDir  string
-	srcErr  string
-	// srcVariant is the build the DLLs of srcDir are.
-	srcVariant string
-	scanned    bool
-	scanning   bool
+	// patches is the built-in patches as listed, and patchDirs where the
+	// DLLs of each were unpacked, by id; one that could not be is missing.
+	patches   []dxvkembed.Patch
+	patchDirs map[string]string
+	// menus is the open state of each card's list of patches, by key.
+	menus    map[string]*bool
+	scanned  bool
+	scanning bool
 	// working is the Proton being installed to or restored, "" for none.
 	working string
 
 	// Drafts of the settings that apply on a button, not as they are
 	// typed: a half-typed path must not be acted on.
-	dllSource, customProton string
-	bridgePath              string
-	configPath, gazePath    string
-	qvfrPath                string
+	customProton         string
+	bridgePath           string
+	configPath, gazePath string
+	qvfrPath             string
 	// The size of one eye's image, as typed.
 	eyeWidth, eyeHeight string
 
@@ -155,9 +161,6 @@ type App struct {
 	// and variantIdx the way of drawing, an index of variants.
 	sourceIdx  int
 	variantIdx int
-	// patchChoice is the patch shown as chosen: the id of a built-in one,
-	// or patchManual.
-	patchChoice string
 	// The quad views' sliders, in percent and pixels.
 	quadScale, quadFocus, quadFocusScale, quadFade float64
 	// lastQVFR is the settings those drafts were filled from.
@@ -212,39 +215,40 @@ var sources = []string{options.SourceBridge, options.SourceSteamVR}
 
 var variants = []string{proton.VariantVRS, proton.VariantQVFR}
 
-// patchManual stands in the list of patches for DLLs chosen by hand. No
-// built-in patch has this id: ids are folder names.
-const patchManual = "/manual"
-
-// patchID is the id of the built-in patch to use: the one chosen, or the
-// manager's first when that one is not built in.
-func (a *App) patchID() string {
-	list := a.Patches()
-	for _, p := range list {
-		if p.ID == a.opt.Patch {
-			return p.ID
-		}
-	}
-	// The VRS patch is the one to start with.
-	for _, p := range list {
-		if p.ID == proton.VariantVRS {
-			return p.ID
-		}
-	}
-	if len(list) > 0 {
-		return list[0].ID
-	}
-	return ""
-}
-
 // patchName is what the built-in patch with this id is called.
 func (a *App) patchName(id string) string {
-	for _, p := range a.Patches() {
+	for _, p := range a.patches {
 		if p.ID == id {
 			return p.Name
 		}
 	}
 	return id
+}
+
+// menu is the open state of the list of patches with this key.
+func (a *App) menu(key string) *bool {
+	if a.menus == nil {
+		a.menus = map[string]*bool{}
+	}
+	if a.menus[key] == nil {
+		a.menus[key] = new(bool)
+	}
+	return a.menus[key]
+}
+
+// quadReady says a Proton holds a patch that can draw in quad views, or that
+// none is patched yet, which the status says on its own.
+func (a *App) quadReady() bool {
+	patched := false
+	for _, p := range a.protons {
+		if p.status.Patched {
+			patched = true
+			if p.status.Variant == proton.VariantQVFR {
+				return true
+			}
+		}
+	}
+	return !patched
 }
 
 // variantLabel names a build of the patched DXVK.
@@ -293,13 +297,9 @@ func (a *App) loadDrafts() {
 	o := a.opt
 	a.loadDFR()
 	a.loadQVFR()
-	a.dllSource, a.bridgePath = o.DLLSource, o.Bridge.Path
+	a.bridgePath = o.Bridge.Path
 	a.qvfrPath = o.QVFRPath
 	a.variantIdx = indexOf(variants, o.Variant)
-	a.patchChoice = patchManual
-	if o.PatchSource == options.PatchEmbedded {
-		a.patchChoice = a.patchID()
-	}
 	a.configPath, a.gazePath = o.ConfigPath, o.GazePath
 	a.fixation = o.Bridge.Distance
 	a.panelWidth = o.Overlay.Width
@@ -362,29 +362,21 @@ func (a *App) toastOK(c *ui.Context, title string) {
 	mayu.ShowToast(c, mayu.ToastOptions{Title: title, Kind: mayu.ToastSuccess})
 }
 
-// scan looks the machine over: the patched DLLs to install, the Protons,
-// and what each holds. It reads every Proton's DXVK, so it runs aside.
+// scan looks the machine over: the patches built in, the Protons, and what
+// each holds. It reads every Proton's DXVK, so it runs aside.
 func (a *App) scan() {
 	if a.scanning {
 		return
 	}
 	a.scanning = true
-	source, cache, custom, find := a.opt.DLLSource, a.CacheDir, a.customProton, a.Find
-	id, embedded, unpack := a.patchID(), a.opt.PatchSource == options.PatchEmbedded, a.Embedded
+	cache, custom, find := a.CacheDir, a.customProton, a.Find
+	patches, unpack := a.Patches(), a.Embedded
 	a.async(func() func() {
-		var (
-			src string
-			err error
-		)
-		if embedded {
-			src, err = unpack(id, cache)
-		} else {
-			// Chosen by hand, whichever build it is.
-			src, err = proton.Source(source, filepath.Join(cache, "manual"), "")
-		}
-		built := ""
-		if err == nil {
-			built = proton.Check(src, "").Variant
+		dirs := map[string]string{}
+		for _, p := range patches {
+			if dir, err := unpack(p.ID, cache); err == nil {
+				dirs[p.ID] = dir
+			}
 		}
 		var list []found
 		seen := map[string]bool{}
@@ -398,17 +390,89 @@ func (a *App) scan() {
 				continue
 			}
 			seen[in.Target] = true
-			list = append(list, found{in, proton.Check(in.Target, src)})
+			f := found{Install: in, status: proton.Check(in.Target, "")}
+			if f.status.Patched {
+				// Which of the patches built in it holds, if any.
+				for _, p := range patches {
+					if dir := dirs[p.ID]; dir != "" && proton.Check(in.Target, dir).Current {
+						f.patch = p.ID
+						break
+					}
+				}
+			}
+			list = append(list, f)
 		}
 		return func() {
 			a.scanning, a.scanned = false, true
-			a.protons, a.srcDir, a.srcErr, a.srcVariant = list, src, "", built
-			if err != nil {
-				a.srcErr = err.Error()
-				if os.IsNotExist(err) {
-					a.srcErr = "指定した場所がありません"
-				}
+			a.protons, a.patches, a.patchDirs = list, patches, dirs
+		}
+	})
+}
+
+// patch puts patched DLLs in the Proton, or in a copy of it when copy is
+// set, leaving the Proton as it is. source gives the folder of the DLLs:
+// unpacking an archive, asking for an administrator and copying a Proton
+// all take a while, so everything runs aside.
+func (a *App) patch(c *ui.Context, in proton.Install, copy bool, source func() (string, error)) {
+	if a.working != "" {
+		return
+	}
+	a.working = in.Target
+	name, clone := proton.CloneName(in.Name), a.Clone
+	a.async(func() func() {
+		src, err := source()
+		if err == nil && copy {
+			_, err = clone(in, name, src)
+		} else if err == nil {
+			err = in.Install(src)
+		}
+		return func() {
+			a.working = ""
+			switch {
+			case err != nil && copy:
+				a.toastError(c, in.Name+" をコピーできませんでした", err)
+			case err != nil:
+				a.toastError(c, in.Name+" を変更できませんでした", err)
+			case copy:
+				mayu.ShowToast(c, mayu.ToastOptions{Title: name + " を作りました",
+					Description: "Steam を再起動すると、互換ツールの一覧に出ます。", Kind: mayu.ToastSuccess, Close: true})
+			default:
+				a.toastOK(c, in.Name+" にパッチを当てました")
 			}
+			a.scan()
+		}
+	})
+}
+
+// patchFrom asks for a folder or .zip of patched DLLs and patches with it.
+func (a *App) patchFrom(c *ui.Context, in proton.Install, copy bool, kind PickKind) {
+	if a.picking || a.working != "" {
+		return
+	}
+	a.picking = true
+	current, cache := a.opt.DLLSource, a.CacheDir
+	ask := a.Pick
+	if ask == nil {
+		ask = a.systemPick
+	}
+	a.async(func() func() {
+		path, ok := ask(kind, current)
+		return func() {
+			a.picking = false
+			if !ok {
+				return
+			}
+			// Where choosing starts next time.
+			a.opt.DLLSource = path
+			a.apply(c)
+			a.patch(c, in, copy, func() (string, error) {
+				// Whichever patch it is: the DLLs say so themselves.
+				src, err := proton.Source(path, filepath.Join(cache, "manual"), "")
+				if os.IsNotExist(err) {
+					err = errors.New("指定した場所がありません")
+				}
+				return src, err
+			})
 		}
 	})
 }
@@ -429,30 +493,6 @@ func (a *App) change(c *ui.Context, in proton.Install, done string, work func() 
 				a.toastError(c, in.Name+" を変更できませんでした", err)
 			} else {
 				a.toastOK(c, in.Name+done)
-			}
-			a.scan()
-		}
-	})
-}
-
-// clone copies the Proton under a name of its own and patches the copy,
-// leaving the Proton as it is. Copying a Proton takes a while, so it runs
-// aside.
-func (a *App) clone(c *ui.Context, in proton.Install, src string) {
-	if a.working != "" {
-		return
-	}
-	a.working = in.Target
-	name, work := proton.CloneName(in.Name), a.Clone
-	a.async(func() func() {
-		_, err := work(in, name, src)
-		return func() {
-			a.working = ""
-			if err != nil {
-				a.toastError(c, in.Name+" をコピーできませんでした", err)
-			} else {
-				mayu.ShowToast(c, mayu.ToastOptions{Title: name + " を作りました",
-					Description: "Steam を再起動すると、互換ツールの一覧に出ます。", Kind: mayu.ToastSuccess, Close: true})
 			}
 			a.scan()
 		}
