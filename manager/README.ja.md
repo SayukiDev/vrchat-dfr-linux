@@ -6,11 +6,17 @@
 [MyGo](https://github.com/egoist/mygo)、
 [Mayu](https://github.com/harukizmoe/mayu) (Material Design 3) で書いています。Linux 専用です。
 
-- **インストール** – マシンにある Proton (Steam のもの、ホームにある互換ツール、
+- **パッチ** – マシンにある Proton (Steam のもの、ホームにある互換ツール、
   システムのパッケージのもの) を探し、どれにパッチ済みの DXVK が入っているかを示して、
-  インストール、更新、復元をします。Proton のもとの `d3d11.dll` と `dxgi.dll` は、
-  その隣の `.dfr-backup/` に残します。root が持つ Proton (pacman の `proton-cachyos`
-  など) は `pkexec` を通して変えます。
+  パッチを当てる、更新する、元に戻す、ができます。パッチ済みの DLL はマネージャーに
+  埋め込まれています。代わりに、別の DLL が入ったフォルダか `.zip` を手動で選ぶことも
+  できます。Proton のもとの `d3d11.dll` と `dxgi.dll` は、その隣の `.dfr-backup/` に
+  残します。root が持つ Proton (pacman の `proton-cachyos` など) は `pkexec` を通して
+  変えます。
+- **コピーしてパッチ** – Proton を `<名前>-DFR` という名前でホームの互換ツールに
+  コピーし、そのコピーにパッチを当てます。もとの Proton は変えません。コピーは、
+  Steam を起動し直すと一覧に出ます。btrfs と XFS では、コピーはもととデータを共有する
+  ので、容量をほとんど使いません。
 - **DFR の設定** – 範囲、外側のシェーディングレート、デバッグ表示、視線の補正と、
   視線がないあいだ (ヘッドセットを外している、目を閉じている) 画面全体を外側の
   レートで描くかどうか。変更は実行中の設定ファイル (`/dev/shm/vrchat_dfr_config`) に
@@ -30,12 +36,14 @@
   タブとして出します。SteamVR のレーザーで操作します。マネージャーは SteamVR が
   起動するとつながり、自分から起動することはありません。
 - **起動オプション** – VRChat の起動オプションに入れる行を、コピーできる形で出します。
-- **Quad View (実験版)** – インストールのページで、VRS のビルドと、Quad View でも
-  描ける実験版のビルド (`dist/dxvk-qvfr`) のどちらを入れるかを選べます。Proton に
-  どちらが入っているかを示し、入れ替えもできます。実験版を選ぶと設定のページが増え、
-  2 枚の解像度、細かく描く範囲、対象にするゲームの描画先を変えられます。値は
-  `/dev/shm/vrchat_qvfr_control` に書かれ、実行中のゲームは 1 秒以内に読み直します。
-  くわしくは [Quad View](../docs/qvfr.md) を見てください。
+- **Quad View (実験的)** – DFR 設定のページで、VRS と Quad View のどちらで描くかを
+  選びます。この選択で、埋め込まれた 2 つのビルドのどちらを当てるかと、起動オプションが
+  決まります。変えたあとは、Proton にパッチを当て直し、起動オプションを貼り直して、
+  ゲームを起動し直してください。パッチのページは、Proton にどちらが入っているかを
+  示します。Quad View を選ぶと、同じページで 2 枚の解像度、細かく描く範囲、対象にする
+  ゲームの描画先を変えられます。値は `/dev/shm/vrchat_qvfr_control` に書かれ、
+  実行中のゲームは 1 秒以内に読み直します。くわしくは [Quad View](../docs/qvfr.md) を
+  見てください。
 
 ウィンドウを閉じてもマネージャーは通知領域に残るので、ブリッジとダッシュボードの
 パネルは動き続けます。
@@ -50,8 +58,19 @@ go run . -gaze-probe           # SteamVR が視線として返すものを 3 秒
 go test ./...
 ```
 
+`go build` だけで作ったマネージャーには DLL が埋め込まれず、手動で選んだフォルダか
+`.zip` からしかパッチを当てられません。埋め込むには、先に 2 つの DXVK をビルドし、
+スクリプトでマネージャーをビルドします。スクリプトは DLL のシンボルを削って圧縮し
+(1 ビルドあたり約 6 MB)、`pkg/dxvkembed/payload/` に置いてから
+`dist/manager/dfr-manager` を作ります。
+
+```bash
+scripts/build-dxvk.sh && scripts/build-dxvk.sh --qvfr
+scripts/build-manager.sh
+```
+
 チェックアウトから動かすと、ビルド済みなら `dist/dxvk` と
-`dist/gaze/openxr-gaze-bridge` を DLL の元とブリッジとして使います。設定は
+`dist/gaze/openxr-gaze-bridge` を、手動で選ぶ DLL とブリッジとして使います。設定は
 `~/.config/DFR-Manager/settings.json` に保存されます。
 
 各ページのスクリーンショットは、
@@ -64,7 +83,8 @@ go test ./...
 | `internal/app` | つなぎ込み: 設定、視線の監視、ブリッジ、ウィンドウ、トレイ、SteamVR のホスト |
 | `internal/gui` | ウィンドウの各ページ |
 | `internal/overlay` | ダッシュボードのパネルと、SteamVR のセッションのループ |
-| `pkg/proton` | Proton の探索、パッチ済み DXVK の判定、インストールと復元 |
+| `pkg/proton` | Proton の探索、パッチ済み DXVK の判定、パッチ、復元、コピー |
+| `pkg/dxvkembed` | マネージャーに埋め込むパッチ済みの DLL |
 | `pkg/dfrconfig` | 実行中の設定ファイルと起動オプション |
 | `pkg/qvfrconfig` | 実験版の Quad View のビルドが読む設定ファイル |
 | `pkg/gazeshm` | 共有の視線ファイル (`shared/gaze_shm.h`) の読み取り |
@@ -73,7 +93,7 @@ go test ./...
 
 ## 状況
 
-ビルドでき、自動テストがあります (作り物のツリーでの Proton へのインストールと復元、
+ビルドでき、自動テストがあります (作り物のツリーでの Proton へのパッチ、復元、コピー、
 設定ファイル、各ページ、パネルのキー)。ダッシュボードのパネルと SteamVR からの視線は、
 Linux の SteamVR で Steam Link を通し、Pico 4 Pro と Galaxy XR で使っています。
 目を閉じたときに視線なしとして扱う動作は、ヘッドセットではまだ確かめていません。
@@ -95,3 +115,7 @@ user_settings = {
 マネージャーは AGPL-3.0-only の `github.com/SayukiDev/openvr-go` をリンクしているので、
 マネージャー全体は AGPL-3.0-only で配布されます。リポジトリのそれ以外の部分は、
 最上位の `LICENSE` にあるライセンスのままです。
+
+`scripts/build-manager.sh` でビルドしたマネージャーには、このリポジトリのパッチを当てた
+[DXVK](https://github.com/doitsujin/dxvk) (zlib ライセンス) のビルドも入っています。
+ソースは `patches/` と、`versions.env` にあるコミットです。

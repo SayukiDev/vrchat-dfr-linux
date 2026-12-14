@@ -18,7 +18,7 @@ the **bridge process**.
       |                                                    written with SteamVR as the source)
       `-- internal/overlay --> SteamVR dashboard tab
 
-## Install
+## Patch
 
 `pkg/proton` lists Proton installs from Steam's `compatibilitytools.d` (native
 and Flatpak), every library in `libraryfolders.vdf`, and
@@ -44,6 +44,34 @@ through `pkexec` with `-dxvk-helper install SRC TARGET` or `restore TARGET`.
 That mode does one operation and exits before any window or SteamVR code.
 Package-managed Protons are overwritten by their next update.
 
+### Where the DLLs come from
+
+The patched DLLs of both builds are built into the manager
+(`pkg/dxvkembed`, a `go:embed` of `payload/<build>/*.dll.gz`).
+`scripts/build-manager.sh` strips them, packs them with gzip and puts them
+there before building; they are not kept in git, and a plain `go build` gives
+a manager that holds none and says so. On use they are unpacked once under the
+cache folder, to a folder named after a hash of what it holds, so a newer
+manager never patches with an older one's DLLs. That folder is the source
+given to the operations above, the `pkexec` helper included.
+
+The other source (`patch_source` = `manual`) is a folder or `.zip` chosen by
+hand (`dll_source`), taken as whichever build it is. Settings from before the
+DLLs were built in that name a folder keep using it.
+
+### Copy and patch
+
+`Install.Clone` copies a Proton to the user's `compatibilitytools.d` as
+`<name>-DFR` and patches the copy, for those who keep a Proton for this and
+leave the one other games use alone. A system Proton is patched this way
+without `pkexec`. The copy is made with `cp -a --reflink=auto` under a hidden
+name, given a `compatibilitytool.vdf` of its own name (a copy keeping its
+source's would be listed by Steam as the source; Valve's Protons have none),
+patched, and only then renamed into place, so Steam never sees half of one. A
+source that is patched already has its originals restored in the copy first,
+so the copy's `.dfr-backup/` holds Proton's own DLLs. A name that exists is
+refused. Steam lists the copy after it is started again.
+
 ## The two builds
 
 There are two builds of the patched DXVK: the VRS one, and the experimental
@@ -52,18 +80,21 @@ marker; the second holds `QVFR rendering enabled` as well, in a log message
 of its own, and that is how one is told from the other, in a Proton and in
 the folder or archive given as the source.
 
-The build chosen on the install page is a setting (`variant`), and each build
-has a source of its own (`dll_source`, `dll_source_qvfr`), so going from one
-to the other and back needs no path typed again. A source that is the other
-build than the one chosen is refused. A Proton holding the other build says
-so, and installing replaces it: the originals kept in `.dfr-backup/` are
-Proton's own, whichever patched build went over them.
+Which way the game draws is chosen on the DFR settings page and kept as a
+setting (`variant`). It is chosen there and not live because VRS is turned on
+by `DXVK_GAZE_VRS=1`, which DXVK reads once at startup: changing the way
+means new launch options and a restart of the game in any case. The same
+choice picks the built-in build that is patched in, the VRS one for VRS, so
+that VRS never runs on the newer DXVK the quad-view build is based on. After
+changing it the Proton is patched again; a Proton holding the other build
+says so, and patching replaces it: the originals kept in `.dfr-backup/` are
+Proton's own, whichever patched build went over them. DLLs chosen by hand
+that cannot draw in quad views while those are chosen are warned about.
 
-The launch options follow the build: `DXVK_QVFR=1` (and
-`DXVK_QVFR_CONTROL_FILE` for a control file elsewhere) for the quad-view
-build, with the options of the VRS build after it when both are wanted.
+The launch options follow the choice: those of VRS, or `DXVK_QVFR=1` (and
+`DXVK_QVFR_CONTROL_FILE` for a control file elsewhere) for quad views.
 
-While the quad-view build is chosen, the manager writes its control file from
+While quad views are chosen, the manager writes its control file from
 the settings, at startup and on every change, by rename. DXVK takes that file
 whole or not at all and falls back to its own default for a key left out, so
 all the keys the manager owns are written every time, normalised first: a
@@ -152,8 +183,8 @@ shown in the window. Seed color and dark/light follow the window.
 
 ## Validation
 
-`go test ./...` in `manager/` covers install, update, restore, a Proton update
-in between, refusals (unpatched source, foreign target, missing backup), zip
+`go test ./...` in `manager/` covers patch, update, restore, copy and patch,
+unpacking the built-in DLLs, a Proton update in between, refusals (unpatched source, foreign target, missing backup), zip
 sources, telling the two builds apart and changing one for the other, the
 settings file round trip and launch options, the quad views' control file,
 every page of the window, the panel's keys, the gaze file writer against the reader and the

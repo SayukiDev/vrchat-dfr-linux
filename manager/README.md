@@ -6,12 +6,17 @@ A desktop manager for the gaze-driven VRS setup in this repository, written in
 Go with [MyGo](https://github.com/egoist/mygo) and
 [Mayu](https://github.com/harukizmoe/mayu) (Material Design 3). Linux only.
 
-- **Install** – finds the Proton installs on the machine (Steam's own, the
+- **Patch** – finds the Proton installs on the machine (Steam's own, the
   compatibility tools in your home and those of system packages), shows which
-  hold the patched DXVK, and installs, updates or restores it. Proton's own
-  `d3d11.dll` and `dxgi.dll` are kept in `.dfr-backup/` beside them. A Proton
-  owned by root (e.g. `proton-cachyos` from pacman) is changed through
-  `pkexec`.
+  hold the patched DXVK, and patches, updates or restores them. The patched
+  DLLs are built into the manager; a folder or `.zip` of others can be chosen
+  by hand instead. Proton's own `d3d11.dll` and `dxgi.dll` are kept in
+  `.dfr-backup/` beside them. A Proton owned by root (e.g. `proton-cachyos`
+  from pacman) is changed through `pkexec`.
+- **Copy and patch** – copies a Proton to your compatibility tools as
+  `<name>-DFR` and patches the copy, leaving the Proton itself as it is. Steam
+  lists the copy after it is started again. On btrfs and XFS the copy shares
+  its data with the original and takes next to no space.
 - **DFR settings** – the areas, the outer shading rate, the debug overlays,
   the gaze corrections, and whether to shade the whole image at the outer rate
   while there is no gaze (headset off, or eyes shut). Changes are written to the live settings file
@@ -33,13 +38,15 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   dashboard, worked with SteamVR's laser. The manager connects when SteamVR is
   up and never starts it.
 - **Launch options** – the line for VRChat's launch options, to copy.
-- **Quad views (experimental)** – the install page chooses between the VRS
-  build and the experimental build that can also draw in quad views
-  (`dist/dxvk-qvfr`), tells which of the two a Proton holds, and changes one
-  for the other. With the second chosen, a page sets the resolution of the
-  two views, the size of the sharp one and the image of the game they are
-  used for, written to `/dev/shm/vrchat_qvfr_control`, which a running game
-  reads again within a second. See [quad views](../docs/qvfr.md).
+- **Quad views (experimental)** – the DFR settings page chooses between VRS
+  and drawing in quad views. The choice decides which of the two built-in
+  builds is patched in and what the launch options are, so after changing it,
+  patch the Proton again, paste the launch options again and restart the
+  game. The patch page tells which of the two a Proton holds. With quad views
+  chosen, the page sets the resolution of the two views, the size of the
+  sharp one and the image of the game they are used for, written to
+  `/dev/shm/vrchat_qvfr_control`, which a running game reads again within a
+  second. See [quad views](../docs/qvfr.md).
 
 Closing the window leaves the manager in the notification area, so the bridge
 and the dashboard panel keep running.
@@ -54,9 +61,20 @@ go run . -gaze-probe           # print what SteamVR gives as gaze for 3 seconds 
 go test ./...
 ```
 
+`go build` alone gives a manager with no DLLs built in, which patches only
+from a folder or `.zip` chosen by hand. To build them in, build both DXVKs
+first and then the manager with the script, which strips and packs the DLLs
+(about 6 MB a build) into `pkg/dxvkembed/payload/` and writes
+`dist/manager/dfr-manager`:
+
+```bash
+scripts/build-dxvk.sh && scripts/build-dxvk.sh --qvfr
+scripts/build-manager.sh
+```
+
 Run from a checkout, it picks up `dist/dxvk` and `dist/gaze/openxr-gaze-bridge`
-as the DLL source and the bridge once they are built. Settings are kept in
-`~/.config/DFR-Manager/settings.json`.
+as the DLLs chosen by hand and the bridge once they are built. Settings are
+kept in `~/.config/DFR-Manager/settings.json`.
 
 Screenshots of every page are written by the tests with
 `GUI_SNAPSHOT_DIR=<dir> go test ./internal/...`.
@@ -68,7 +86,8 @@ Screenshots of every page are written by the tests with
 | `internal/app` | Wiring: settings, gaze watcher, bridge, window, tray, SteamVR host |
 | `internal/gui` | The window's pages |
 | `internal/overlay` | The dashboard panel and its SteamVR session loop |
-| `pkg/proton` | Proton discovery, patched-DXVK detection, install and restore |
+| `pkg/proton` | Proton discovery, patched-DXVK detection, patch, restore and copy |
+| `pkg/dxvkembed` | The patched DLLs built into the manager |
 | `pkg/dfrconfig` | The live settings file and the launch options |
 | `pkg/qvfrconfig` | The control file of the experimental quad-view build |
 | `pkg/gazeshm` | Reader of the shared gaze file (`shared/gaze_shm.h`) |
@@ -77,7 +96,7 @@ Screenshots of every page are written by the tests with
 
 ## Status
 
-Built and covered by automated tests (Proton install/restore on a made-up
+Built and covered by automated tests (Proton patch/restore/copy on a made-up
 tree, the settings file, every page, the panel's keys). The dashboard panel and
 gaze from SteamVR have been used on SteamVR for Linux with Steam Link and a
 Pico 4 Pro or a Galaxy XR. Shut eyes as no gaze has not been checked in a
@@ -99,3 +118,8 @@ user_settings = {
 The manager links `github.com/SayukiDev/openvr-go`, which is AGPL-3.0-only, so
 the manager as a whole is distributed under AGPL-3.0-only. The rest of the
 repository keeps the licenses in the top-level `LICENSE`.
+
+A manager built with `scripts/build-manager.sh` also carries builds of
+[DXVK](https://github.com/doitsujin/dxvk) (zlib license) with this
+repository's patches applied; the sources are `patches/` and the commits in
+`versions.env`.

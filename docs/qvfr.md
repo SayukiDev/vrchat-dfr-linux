@@ -45,16 +45,17 @@ top of the gaze patch and does not apply alone. Releases carry the build as
 
 ## Using it
 
-Install the DLLs like those of the VRS build, with the manager (choose
-"VRS + Quad View" as the build on its install page) or with
-`scripts/install-dxvk.sh --dxvk-from dist/dxvk-qvfr`. Then put this in
-VRChat's launch options:
+Put the DLLs in a Proton like those of the VRS build, with the manager
+(choose "Quad View" as the way on its DFR settings page, then patch on its
+patch page) or with `scripts/install-dxvk.sh --dxvk-from dist/dxvk-qvfr`.
+Then put this in VRChat's launch options:
 
     DXVK_QVFR=1 %command%
 
 The gaze VRS of the same build is turned on as before, by adding the options
-of the VRS build (`DXVK_GAZE_VRS=1 …`). While DXVK draws into the quad views'
-own images, no shading rate image is attached.
+of the VRS build (`DXVK_GAZE_VRS=1 …`) by hand; the manager's launch options
+are for one way or the other. While DXVK draws into the quad views' own
+images, no shading rate image is attached.
 
 Everything else is read from a **control file**, `/dev/shm/vrchat_qvfr_control`
 (`DXVK_QVFR_CONTROL_FILE` names another, as a Wine path). DXVK reads it as the

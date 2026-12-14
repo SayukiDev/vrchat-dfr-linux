@@ -70,8 +70,8 @@ the polling rate, sample-age limit, output path and timed diagnostic options.
 ## Manager (GUI)
 
 [`manager/`](manager/README.md) is a desktop app that does the steps above and
-below from a window: it finds your Proton installs and installs or restores the
-patched DXVK, runs the gaze bridge or reads gaze from SteamVR itself, changes
+below from a window: it finds your Proton installs and patches them with the
+patched DXVK built into it (or a copy of one, leaving the original alone), runs the gaze bridge or reads gaze from SteamVR itself, changes
 the VRS settings while the game runs, and adds a settings panel to the SteamVR
 dashboard.
 
@@ -91,7 +91,7 @@ one around the gaze (quad views), from the `qv-dfr` branch of
 off unless `DXVK_QVFR=1` is set, was measured slower than normal drawing by
 its author, and has not been tried in a headset from this repository. The VRS
 build above is the one to use; see [quad views](docs/qvfr.md) to try the
-other. The manager installs either and has a page for its settings.
+other. The manager holds both and has the settings of either.
 
 ## SteamVR (Steam Link)
 
@@ -100,13 +100,13 @@ eye-tracked foveation center of each eye from SteamVR and writes the gaze file
 itself.
 
 1. Install the patched DXVK in the Proton that runs VRChat (the manager's
-   *Install* page, or `scripts/install-dxvk.sh`).
+   *Patch* page, or `scripts/install-dxvk.sh`).
 2. In SteamVR's Steam Link settings, turn on sharing eye tracking data with
    other apps on the PC. It is off by default.
 3. In the manager, open the gaze page and choose **SteamVR** as the gaze
    source. Keep the manager running while you play; closing its window leaves
    it in the tray.
-4. Give VRChat the launch options from the manager's *Install* page (at least
+4. Give VRChat the launch options from the manager's *Patch* page (at least
    `DXVK_GAZE_VRS=1 DXVK_GAZE_FMT=97`), then start it.
 
 `dfr-manager -gaze-probe` prints what SteamVR gives as gaze for three seconds,
