@@ -2,12 +2,14 @@ package gui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"dfrmanager/internal/state"
 	"dfrmanager/options"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/harukizmoe/mayu"
@@ -61,6 +63,8 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	switch {
 	case snap.ConfigErr != "":
 		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.ConfigErr)
+	case snap.QVFRErr != "":
+		banner(c, t, bannerError, "Quad View の設定ファイルを書き込めませんでした", snap.QVFRErr)
 	case a.scanned && patched == 0:
 		banner(c, t, bannerWarning, "パッチ版 DXVK が入っていません",
 			"「インストール」で、VRChat に使う Proton にパッチ版 DXVK を入れてください。")
@@ -86,7 +90,7 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		default:
 			for _, p := range a.protons {
 				if p.status.Patched {
-					meta(c, t, "パッチ版: "+p.Name+statusNote(p))
+					meta(c, t, "パッチ版 ("+variantLabel(p.status.Variant)+"): "+p.Name+statusNote(p))
 				}
 			}
 		}
@@ -102,6 +106,21 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		}
 		actions(c, func() { a.bridgeButtons(c) })
 	})
+
+	if a.opt.QuadView() {
+		card(c, t, iconQuad, "現在の Quad View 設定", "", func() {
+			q := a.opt.QVFR
+			if !q.Enabled {
+				meta(c, t, "オフ (ゲームは通常どおり描画します)")
+			} else {
+				meta(c, t, fmt.Sprintf("全体 %.0f%%  /  注視の範囲 %.0f%%  /  注視の解像度 %.0f%%", q.Scale*100, q.Focus*100, q.FocusScale*100))
+			}
+			meta(c, t, "設定ファイル: "+a.opt.QVFRPath)
+			actions(c, func() {
+				outlinedButton(c, "Quad View 設定を開く").OnClick(func() { a.show(pageQVFR) })
+			})
+		})
+	}
 
 	card(c, t, iconTune, "現在の DFR 設定", "", func() {
 		d := a.opt.DFR
@@ -154,10 +173,16 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 		outlinedButton(c, "再スキャン").Icon(iconRefresh).Disabled(a.scanning).OnClick(a.scan)
 	})
 
+	quad := a.opt.QuadView()
+	folder, draft, saved := "dist/dxvk", &a.dllSource, &a.opt.DLLSource
+	if quad {
+		folder, draft, saved = "dist/dxvk-qvfr", &a.dllSourceQVFR, &a.opt.DLLSourceQVFR
+	}
+
 	switch {
 	case a.srcErr != "":
 		banner(c, t, bannerWarning, "パッチ版 DXVK が見つかりません",
-			"ビルドした dist/dxvk フォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
+			"ビルドした "+folder+" フォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
 	case a.scanned && len(a.protons) == 0:
 		banner(c, t, bannerWarning, "Proton が見つかりません", "Steam で Proton を入れるか、下で Proton のフォルダを指定してください。")
 	default:
@@ -165,19 +190,34 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 			"d3d11.dll と dxgi.dll をパッチ版に置き換え、元のファイルは同じ場所に保管します。Proton を更新すると元に戻るので、そのときは入れ直してください。")
 	}
 
-	card(c, t, iconFolder, "パッチ版 DXVK", "d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip です。", func() {
-		a.pathField(c, t, &a.dllSource, "DLL の場所", PickFolder)
+	card(c, t, iconEngine, "ビルドの種類", "どちらのパッチ版を入れるかを選びます。起動オプションもこの種類に合わせて変わります。", func() {
+		before := a.variantIdx
+		segmented(c, t, &a.variantIdx, "VRS", "VRS + Quad View (実験版)")
+		if a.variantIdx != before {
+			a.opt.Variant = variants[a.variantIdx]
+			a.apply(c)
+			a.scan()
+		}
+		if quad {
+			meta(c, t, "Quad View は、片目を「粗い全体」と「視線まわりの細かい部分」に分けて描く実験的な方式です。場面によっては通常より遅くなります。VRS だけを使うこともできます。")
+		} else {
+			meta(c, t, "視線から離れた部分のシェーディングレートを下げます。通常はこちらを使います。")
+		}
+	})
+
+	card(c, t, iconFolder, "パッチ版 DXVK ("+variantLabel(a.opt.Variant)+")", "d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip です。", func() {
+		a.pathField(c.Key(a.opt.Variant), t, draft, "DLL の場所", PickFolder)
 		if a.srcDir != "" {
 			meta(c, t, "使用中: "+a.srcDir)
 		}
 		actions(c, func() {
-			tonalButton(c, "適用").Disabled(a.dllSource == a.opt.DLLSource).OnClick(func() {
-				a.opt.DLLSource = strings.TrimSpace(a.dllSource)
-				a.dllSource = a.opt.DLLSource
+			tonalButton(c, "適用").Disabled(*draft == *saved).OnClick(func() {
+				*saved = strings.TrimSpace(*draft)
+				*draft = *saved
 				a.apply(c)
 				a.scan()
 			})
-			textButton(c, "zip を選ぶ…").Disabled(a.picking).OnClick(func() { a.pick(PickFile, &a.dllSource) })
+			textButton(c, "zip を選ぶ…").Disabled(a.picking).OnClick(func() { a.pick(PickFile, draft) })
 		})
 	})
 
@@ -193,7 +233,14 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 	})
 
 	card(c, t, iconCopy, "VRChat の起動オプション",
-		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。値はいまの DFR 設定で、起動後は設定ファイルの値が優先されます。", func() {
+		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。値はいまの DFR 設定で、起動後は設定ファイルの値が優先されます。ビルドの種類を変えたら貼り直してください。", func() {
+			if quad {
+				settingRow(c, t, "VRS も併用する", "Quad View に加えて、シェーディングレートの切り替えも有効にします。", func() {
+					if toggle(c, t, &a.opt.QVFRWithVRS) {
+						a.apply(c)
+					}
+				})
+			}
 			mono(c, t, a.launchOptions())
 			actions(c, func() {
 				tonalButton(c, "コピー").Icon(iconCopy).OnClick(func() {
@@ -219,6 +266,8 @@ func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 		state = "確認できません: " + st.Err
 	case st.Patched && st.Current:
 		state = "パッチ版をインストール済み (最新)"
+	case st.Patched && st.Variant != a.opt.Variant:
+		state = "パッチ版をインストール済み (" + variantLabel(st.Variant) + "。選択中の種類とは別です)"
 	case st.Patched && a.srcDir != "":
 		state = "パッチ版をインストール済み (指定した DLL とは別のビルド)"
 	case st.Patched:
@@ -246,6 +295,9 @@ func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 				label = "入れ直す"
 				if !st.Current && a.srcDir != "" {
 					label = "更新"
+				}
+				if st.Variant != a.opt.Variant {
+					label = "入れ替え"
 				}
 			}
 			src := a.srcDir
@@ -381,6 +433,86 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 			}
 		})
 		a.slider(c, &a.gainY, 0.5, 2, "上下の動きの倍率", "%.2f", func() { d.GainY = a.gainY })
+	})
+}
+
+var sampleOptions = []mayu.SelectOption[int]{
+	{Value: 1, Label: "なし"},
+	{Value: 2, Label: "2×"},
+	{Value: 4, Label: "4×"},
+	{Value: 8, Label: "8×"},
+}
+
+// qvfrPage sets what the quad-view build follows while the game runs.
+func (a *App) qvfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+	q := &a.opt.QVFR
+	a.header(c, t, func() {
+		outlinedButton(c, "初期値に戻す").OnClick(func() {
+			*q = qvfrconfig.New()
+			a.loadQVFR()
+			a.apply(c)
+		})
+	})
+
+	if snap.QVFRErr != "" {
+		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.QVFRErr)
+	} else {
+		banner(c, t, bannerWarning, "実験的な機能です",
+			"変更は 1 秒以内に起動中の VRChat へ反映されます。場面によっては通常より遅くなるので、オンとオフでフレームレートを比べてください。")
+	}
+
+	card(c, t, iconQuad, "Quad View", "片目を「粗い全体」と「視線まわりの細かい部分」の 2 枚に分けて描き、あとで 1 枚に合成します。", func() {
+		settingRow(c, t, "Quad View で描画する", "オフにすると、ゲームを起動したまま通常の描画に戻ります。", func() {
+			if toggle(c, t, &q.Enabled) {
+				a.apply(c)
+			}
+		})
+		a.slider(c, &a.quadScale, qvfrconfig.ScaleMin*100, 100, "全体の解像度", "%.0f %%", func() { q.Scale = a.quadScale / 100 })
+		a.slider(c, &a.quadFocus, qvfrconfig.FocusMin*100, 100, "注視の範囲", "%.0f %%", func() { q.Focus = a.quadFocus / 100 })
+		a.slider(c, &a.quadFocusScale, qvfrconfig.ScaleMin*100, 100, "注視の解像度", "%.0f %%", func() { q.FocusScale = a.quadFocusScale / 100 })
+		meta(c, t, "どれも片目の画像の一辺に対する割合です。「全体の解像度」50% は画素数で 4 分の 1 になります。")
+		a.slider(c, &a.quadFade, 0, 64, "境界のぼかし", "%.0f px", func() { q.Fade = int(a.quadFade) })
+	})
+
+	card(c, t, iconHeadset, "ゲームの描画先", "Quad View は、ここで指定した大きさとアンチエイリアスに一致する描画にだけ使われます。合っていないと何も変わりません。", func() {
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			ui.Box(c).Grow(1).Basis(0).Children(func() { textField(c, t, &a.eyeWidth, "片目の幅 (px)", "") })
+			ui.Box(c).Grow(1).Basis(0).Children(func() { textField(c, t, &a.eyeHeight, "片目の高さ (px)", "") })
+		})
+		w, errW := strconv.Atoi(strings.TrimSpace(a.eyeWidth))
+		h, errH := strconv.Atoi(strings.TrimSpace(a.eyeHeight))
+		valid := errW == nil && errH == nil && w >= 1 && w <= qvfrconfig.EyeWidthMax && h >= 1 && h <= qvfrconfig.EyeHeightMax
+		if !valid {
+			meta(c, t, fmt.Sprintf("幅は 1〜%d、高さは 1〜%d の整数で指定します。", qvfrconfig.EyeWidthMax, qvfrconfig.EyeHeightMax))
+		}
+		meta(c, t, "SteamVR の「片目あたりの解像度」と同じ値です。VRChat のログ (DXVK_LOG_LEVEL=info) の QVFR skipped の行でも確認できます。")
+		actions(c, func() {
+			tonalButton(c, "大きさを適用").Disabled(!valid || (w == q.EyeWidth && h == q.EyeHeight)).OnClick(func() {
+				q.EyeWidth, q.EyeHeight = w, h
+				a.apply(c)
+				a.loadQVFR()
+			})
+		})
+		before := q.Samples
+		selectField(c, t, &q.Samples, "アンチエイリアス (MSAA)", sampleOptions)
+		if q.Samples != before {
+			a.apply(c)
+		}
+		meta(c, t, "VRChat のグラフィック設定のアンチエイリアスと同じ値にします。ここを変えてもゲームの設定は変わりません。")
+	})
+
+	card(c, t, iconEye, "視線とデバッグ表示", "", func() {
+		settingRow(c, t, "注視の範囲を中央に固定する", "視線を使わず、画面の中央を細かく描きます。表示の確認に使います。", func() {
+			if toggle(c, t, &q.FixedGaze) {
+				a.apply(c)
+			}
+		})
+		settingRow(c, t, "注視の範囲の枠", "細かく描いている範囲の境界に枠を描きます。調整が終わったら切ってください。", func() {
+			if toggle(c, t, &q.Outline) {
+				a.apply(c)
+			}
+		})
+		meta(c, t, "視線ファイル: "+a.opt.GazePath+" (VRS と共用)")
 	})
 }
 
@@ -538,9 +670,18 @@ func (a *App) settingsPage(c *ui.Context, t *theme.Theme) {
 		"Steam のコンテナから /dev/shm が見えないときは、ホームの下など両方から見える場所に変えます。変えたあとは「インストール」の起動オプションを貼り直し、ブリッジを起動し直してください。", func() {
 			textField(c, t, &a.configPath, "設定ファイル", "")
 			textField(c, t, &a.gazePath, "視線ファイル", "")
+			if o.QuadView() {
+				textField(c, t, &a.qvfrPath, "Quad View の設定ファイル", "")
+			}
 			actions(c, func() {
-				tonalButton(c, "適用").Disabled(a.configPath == o.ConfigPath && a.gazePath == o.GazePath).OnClick(func() {
+				same := a.configPath == o.ConfigPath && a.gazePath == o.GazePath && a.qvfrPath == o.QVFRPath
+				tonalButton(c, "適用").Disabled(same).OnClick(func() {
 					o.ConfigPath, o.GazePath = strings.TrimSpace(a.configPath), strings.TrimSpace(a.gazePath)
+					o.QVFRPath = strings.TrimSpace(a.qvfrPath)
+					if o.QVFRPath == "" {
+						o.QVFRPath = qvfrconfig.DefaultPath
+					}
+					a.qvfrPath = o.QVFRPath
 					if o.ConfigPath == "" {
 						o.ConfigPath = dfrconfig.DefaultPath
 					}
@@ -552,6 +693,7 @@ func (a *App) settingsPage(c *ui.Context, t *theme.Theme) {
 				})
 				textButton(c, "既定に戻す").OnClick(func() {
 					a.configPath, a.gazePath = dfrconfig.DefaultPath, gazeshm.DefaultPath
+					a.qvfrPath = qvfrconfig.DefaultPath
 				})
 			})
 		})

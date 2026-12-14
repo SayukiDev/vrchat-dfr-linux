@@ -8,6 +8,8 @@ import (
 
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
+	"dfrmanager/pkg/proton"
+	"dfrmanager/pkg/qvfrconfig"
 )
 
 const (
@@ -65,9 +67,13 @@ const (
 
 type Config struct {
 	Appearance Appearance `json:"appearance"`
+	// Variant is the build of the patched DXVK that is installed and that
+	// the launch options are made for: proton.VariantVRS or VariantQVFR.
+	Variant string `json:"variant"`
 	// DLLSource is the folder or .zip holding the patched d3d11.dll and
-	// dxgi.dll.
-	DLLSource string `json:"dll_source"`
+	// dxgi.dll, and DLLSourceQVFR the same for the quad-view build.
+	DLLSource     string `json:"dll_source"`
+	DLLSourceQVFR string `json:"dll_source_qvfr"`
 	// ConfigPath is the live settings file and GazePath the shared gaze
 	// file, as the host sees them.
 	ConfigPath string `json:"config_path"`
@@ -77,6 +83,23 @@ type Config struct {
 	Bridge     Bridge             `json:"bridge"`
 	DFR        dfrconfig.Settings `json:"dfr"`
 	Overlay    Overlay            `json:"overlay"`
+	// QVFR is what the quad-view build follows, and QVFRPath its control
+	// file as the host sees it.
+	QVFR     qvfrconfig.Settings `json:"qvfr"`
+	QVFRPath string              `json:"qvfr_path"`
+	// QVFRWithVRS also turns the shading rate on in the quad-view build.
+	QVFRWithVRS bool `json:"qvfr_with_vrs"`
+}
+
+// QuadView says the quad-view build is the one chosen.
+func (c *Config) QuadView() bool { return c.Variant == proton.VariantQVFR }
+
+// Source is the folder or .zip of the build chosen.
+func (c *Config) Source() string {
+	if c.QuadView() {
+		return c.DLLSourceQVFR
+	}
+	return c.DLLSource
 }
 
 type HookFunc func(o *Options) error
@@ -93,6 +116,9 @@ func NewOptions(path string) *Options {
 		path: path,
 		Config: &Config{
 			Appearance: Appearance{DynamicColor: true, Theme: ThemeDark},
+			Variant:    proton.VariantVRS,
+			QVFR:       qvfrconfig.New(),
+			QVFRPath:   qvfrconfig.DefaultPath,
 			ConfigPath: dfrconfig.DefaultPath,
 			GazePath:   gazeshm.DefaultPath,
 			GazeSource: SourceBridge,
@@ -130,6 +156,13 @@ func (o *Options) Load() error {
 	}
 	if o.GazeSource != SourceSteamVR {
 		o.GazeSource = SourceBridge
+	}
+	if o.Variant != proton.VariantQVFR {
+		o.Variant = proton.VariantVRS
+	}
+	o.QVFR.Normalize()
+	if o.QVFRPath == "" {
+		o.QVFRPath = qvfrconfig.DefaultPath
 	}
 	return nil
 }

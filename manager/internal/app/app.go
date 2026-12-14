@@ -20,6 +20,7 @@ import (
 	"dfrmanager/pkg/bridge"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -138,6 +139,11 @@ func (a *App) guessPaths() {
 			a.opt.DLLSource, changed = filepath.Dir(p), true
 		}
 	}
+	if a.opt.DLLSourceQVFR == "" {
+		if p := find("dist/dxvk-qvfr/d3d11.dll"); p != "" {
+			a.opt.DLLSourceQVFR, changed = filepath.Dir(p), true
+		}
+	}
 	if a.opt.Bridge.Path == "" {
 		if p := find("dist/gaze/openxr-gaze-bridge"); p != "" {
 			a.opt.Bridge.Path, changed = p, true
@@ -166,6 +172,7 @@ func (a *App) ready() {
 	})
 
 	a.followConfig()
+	a.followQVFR()
 	a.bridge.Changed = a.bridgeChanged
 	go a.watchGaze()
 
@@ -265,6 +272,40 @@ func (a *App) followConfig() {
 	}
 	if err := write(a.opt); err != nil {
 		slog.Warn("設定ファイルを書き込めません", "path", a.opt.ConfigPath, "err", err)
+	}
+	a.opt.AddHook(write)
+}
+
+// followQVFR writes the quad-view build's control file as the manager starts
+// and as the settings change, while that build is the one chosen. DXVK reads
+// the file again every quarter second, so nothing has to tell it.
+func (a *App) followQVFR() {
+	var (
+		wrote qvfrconfig.Settings
+		path  string
+		gaze  string
+	)
+	write := func(o *options.Options) error {
+		if !o.QuadView() {
+			path = ""
+			a.st.Update(func(s *state.Snapshot) { s.QVFRErr = "" })
+			return nil
+		}
+		if o.QVFRPath == path && o.GazePath == gaze && o.QVFR == wrote {
+			return nil
+		}
+		err := qvfrconfig.Write(o.QVFRPath, o.QVFR, o.GazePath)
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else {
+			wrote, path, gaze = o.QVFR, o.QVFRPath, o.GazePath
+		}
+		a.st.Update(func(s *state.Snapshot) { s.QVFRErr = msg })
+		return err
+	}
+	if err := write(a.opt); err != nil {
+		slog.Warn("Quad View の設定ファイルを書き込めません", "path", a.opt.QVFRPath, "err", err)
 	}
 	a.opt.AddHook(write)
 }

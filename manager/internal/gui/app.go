@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
 	"dfrmanager/pkg/proton"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -30,6 +33,7 @@ const (
 	pageStatus page = iota
 	pageInstall
 	pageDFR
+	pageQVFR
 	pageBridge
 	pageOverlay
 	pageSettings
@@ -45,6 +49,7 @@ var navMain = []navEntry{
 	{pageStatus, iconStatus, "ステータス"},
 	{pageInstall, iconDownload, "インストール"},
 	{pageDFR, iconTune, "DFR 設定"},
+	{pageQVFR, iconQuad, "Quad View 設定"},
 	{pageBridge, iconEye, "視線ブリッジ"},
 	{pageOverlay, iconHeadset, "オーバーレイ"},
 }
@@ -125,8 +130,12 @@ type App struct {
 	// Drafts of the settings that apply on a button, not as they are
 	// typed: a half-typed path must not be acted on.
 	dllSource, customProton string
+	dllSourceQVFR           string
 	bridgePath              string
 	configPath, gazePath    string
+	qvfrPath                string
+	// The size of one eye's image, as typed.
+	eyeWidth, eyeHeight string
 
 	// Sliders work in the units they show.
 	fullArea, midArea, frame, dotRadius, gainY float64
@@ -135,9 +144,15 @@ type App struct {
 	themeIdx                                   int
 	// panelWidth is the dashboard panel's width shown, in meters.
 	panelWidth float64
-	// sourceIdx is the gaze source shown as chosen, an index of sources.
-	sourceIdx int
-	frameOn   bool
+	// sourceIdx is the gaze source shown as chosen, an index of sources,
+	// and variantIdx the build, an index of variants.
+	sourceIdx  int
+	variantIdx int
+	// The quad views' sliders, in percent and pixels.
+	quadScale, quadFocus, quadFocusScale, quadFade float64
+	// lastQVFR is the settings those drafts were filled from.
+	lastQVFR qvfrconfig.Settings
+	frameOn  bool
 	// lastDFR is the settings the drafts were filled from: changed in VR,
 	// they are filled again.
 	lastDFR dfrconfig.Settings
@@ -184,6 +199,16 @@ var themes = []string{options.ThemeSystem, options.ThemeLight, options.ThemeDark
 
 var sources = []string{options.SourceBridge, options.SourceSteamVR}
 
+var variants = []string{proton.VariantVRS, proton.VariantQVFR}
+
+// variantLabel names a build of the patched DXVK.
+func variantLabel(v string) string {
+	if v == proton.VariantQVFR {
+		return "VRS + Quad View (実験版)"
+	}
+	return "VRS"
+}
+
 func indexOf(list []string, v string) int {
 	for i, s := range list {
 		if s == v {
@@ -208,11 +233,23 @@ func (a *App) loadDFR() {
 	}
 }
 
+// loadQVFR fills the drafts of the quad views' settings.
+func (a *App) loadQVFR() {
+	q := a.opt.QVFR
+	a.lastQVFR = q
+	a.quadScale, a.quadFocus, a.quadFocusScale = q.Scale*100, q.Focus*100, q.FocusScale*100
+	a.quadFade = float64(q.Fade)
+	a.eyeWidth, a.eyeHeight = strconv.Itoa(q.EyeWidth), strconv.Itoa(q.EyeHeight)
+}
+
 // loadDrafts fills the drafts from the settings.
 func (a *App) loadDrafts() {
 	o := a.opt
 	a.loadDFR()
+	a.loadQVFR()
 	a.dllSource, a.bridgePath = o.DLLSource, o.Bridge.Path
+	a.dllSourceQVFR, a.qvfrPath = o.DLLSourceQVFR, o.QVFRPath
+	a.variantIdx = indexOf(variants, o.Variant)
 	a.configPath, a.gazePath = o.ConfigPath, o.GazePath
 	a.fixation = o.Bridge.Distance
 	a.panelWidth = o.Overlay.Width
@@ -251,7 +288,7 @@ func (a *App) async(work func() func()) {
 // apply saves the settings and has everything follow them now.
 func (a *App) apply(c *ui.Context) {
 	a.saveAt = time.Time{}
-	a.lastDFR = a.opt.DFR
+	a.lastDFR, a.lastQVFR = a.opt.DFR, a.opt.QVFR
 	if err := a.opt.Apply(); err != nil {
 		a.toastError(c, "設定を適用できませんでした", err)
 	}
@@ -260,7 +297,7 @@ func (a *App) apply(c *ui.Context) {
 // applySoon has everything follow the settings now and writes them to disk
 // once the control rests: a slider being dragged changes every frame.
 func (a *App) applySoon(c *ui.Context) {
-	a.lastDFR = a.opt.DFR
+	a.lastDFR, a.lastQVFR = a.opt.DFR, a.opt.QVFR
 	if err := a.opt.Updated(); err != nil {
 		a.toastError(c, "設定を適用できませんでした", err)
 	}
@@ -282,9 +319,14 @@ func (a *App) scan() {
 		return
 	}
 	a.scanning = true
-	source, cache, custom, find := a.opt.DLLSource, a.CacheDir, a.customProton, a.Find
+	source, cache, custom, find := a.opt.Source(), a.CacheDir, a.customProton, a.Find
+	variant := a.opt.Variant
+	if a.opt.QuadView() && cache != "" {
+		// An archive of each build is unpacked to a folder of its own.
+		cache += "-qvfr"
+	}
 	a.async(func() func() {
-		src, err := proton.Source(source, cache)
+		src, err := proton.Source(source, cache, variant)
 		var list []found
 		seen := map[string]bool{}
 		installs := find()
@@ -345,9 +387,20 @@ func (a *App) patchedCount() int {
 	return n
 }
 
-// launchOptions is what the game's launch options should be.
+// launchOptions is what the game's launch options should be, for the build
+// chosen.
 func (a *App) launchOptions() string {
-	return dfrconfig.LaunchOptions(a.opt.DFR, a.opt.ConfigPath, a.opt.GazePath, gazeshm.DefaultPath)
+	o := a.opt
+	vrs := dfrconfig.LaunchOptions(o.DFR, o.ConfigPath, o.GazePath, gazeshm.DefaultPath)
+	if !o.QuadView() {
+		return vrs
+	}
+	quad := strings.Join(qvfrconfig.Env(o.QVFRPath), " ")
+	if o.QVFRWithVRS {
+		return quad + " " + vrs
+	}
+	// Without DXVK_GAZE_VRS the build shades everything at full rate.
+	return quad + " %command%"
 }
 
 func (a *App) bridgeRunning() bool { return a.Bridge != nil && a.Bridge.Running() }
@@ -373,6 +426,13 @@ func (a *App) View(c *ui.Context) {
 	// The settings changed elsewhere: the panel in VR.
 	if a.opt.DFR != a.lastDFR {
 		a.loadDFR()
+	}
+	if a.opt.QVFR != a.lastQVFR {
+		a.loadQVFR()
+	}
+	// The quad views' page is only there for the build that has them.
+	if a.page == pageQVFR && !a.opt.QuadView() {
+		a.page = pageInstall
 	}
 	if !a.saveAt.IsZero() {
 		if wait := time.Until(a.saveAt); wait <= 0 {
@@ -402,6 +462,8 @@ func (a *App) View(c *ui.Context) {
 							a.installPage(c, t)
 						case pageDFR:
 							a.dfrPage(c, t, snap)
+						case pageQVFR:
+							a.qvfrPage(c, t, snap)
 						case pageBridge:
 							a.bridgePage(c, t, snap)
 						case pageOverlay:
@@ -476,7 +538,10 @@ func (a *App) sidebar(c *ui.Context, t *theme.Theme) {
 	open := min(max(col.AnimateTo("open", target, ui.Smooth), 0), 1)
 	col.Width(sidebarNarrow + (sidebarWide-sidebarNarrow)*open).Children(func() {
 		for _, n := range navMain {
-			if navItem(c, t, n.icon, n.label, a.page == n.page, open) {
+			if n.page == pageQVFR && !a.opt.QuadView() {
+				continue
+			}
+			if navItem(c.Key(int(n.page)), t, n.icon, n.label, a.page == n.page, open) {
 				a.show(n.page)
 			}
 		}

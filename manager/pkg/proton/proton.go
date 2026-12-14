@@ -25,6 +25,19 @@ var dlls = [2]string{"d3d11.dll", "dxgi.dll"}
 // other: it tells a patched Proton apart without knowing which build it got.
 var marker = []byte("GazeVRS: ")
 
+// qvfrMarker is in the d3d11.dll of the experimental build that also draws
+// in quad views, beside marker.
+var qvfrMarker = []byte("QVFR rendering enabled")
+
+// The builds of the patched DXVK.
+const (
+	// VariantVRS shades the edge of the image coarser.
+	VariantVRS = "vrs"
+	// VariantQVFR can also draw each eye as a small whole image and a
+	// sharp one around the gaze. It is experimental.
+	VariantQVFR = "qvfr"
+)
+
 // backupName is the folder, beside the DLLs, their originals are kept in.
 const backupName = ".dfr-backup"
 
@@ -51,6 +64,8 @@ type Status struct {
 	// Patched says its d3d11.dll is a gaze-VRS build, and Current that it
 	// is the very build of the source checked against.
 	Patched, Current bool
+	// Variant is which build it is, "" when it is not patched.
+	Variant string
 	// Backup says the originals are kept to put back.
 	Backup bool
 	Err    string
@@ -157,12 +172,24 @@ func Find() []Install {
 	return out
 }
 
-func patched(path string) (bool, error) {
+// variantOf is which patched build the d3d11.dll at path is, "" for none.
+func variantOf(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return bytes.Contains(data, marker), nil
+	switch {
+	case !bytes.Contains(data, marker):
+		return "", nil
+	case bytes.Contains(data, qvfrMarker):
+		return VariantQVFR, nil
+	}
+	return VariantVRS, nil
+}
+
+func patched(path string) (bool, error) {
+	v, err := variantOf(path)
+	return v != "", err
 }
 
 func sum(path string) ([32]byte, error) {
@@ -177,12 +204,13 @@ func sum(path string) ([32]byte, error) {
 // empty, is the folder of the build to compare against.
 func Check(target, srcDir string) Status {
 	var st Status
-	p, err := patched(filepath.Join(target, dlls[0]))
+	v, err := variantOf(filepath.Join(target, dlls[0]))
 	if err != nil {
 		st.Err = err.Error()
 		return st
 	}
-	st.Patched = p
+	p := v != ""
+	st.Patched, st.Variant = p, v
 	if _, err := os.Stat(filepath.Join(target, backupName, dlls[0])); err == nil {
 		st.Backup = true
 	}
@@ -205,6 +233,9 @@ var ErrNoSource = errors.New("d3d11.dll と dxgi.dll が見つかりません")
 // ErrNotPatched says the DLLs named are not a gaze-VRS build.
 var ErrNotPatched = errors.New("視線 VRS パッチ版の DXVK ではありません")
 
+// ErrVariant says the DLLs named are the other build than the one asked for.
+var ErrVariant = errors.New("選んだ種類とは別のビルドです")
+
 func hasDLLs(dir string) bool {
 	for _, name := range dlls {
 		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.IsDir() {
@@ -216,7 +247,8 @@ func hasDLLs(dir string) bool {
 
 // Source is the folder holding the patched DLLs that path names: path
 // itself, or, for a .zip, cacheDir after the two are unpacked into it.
-func Source(path, cacheDir string) (string, error) {
+// variant, if not empty, is the build they must be.
+func Source(path, cacheDir, variant string) (string, error) {
 	if path == "" {
 		return "", ErrNoSource
 	}
@@ -237,10 +269,13 @@ func Source(path, cacheDir string) (string, error) {
 	if !hasDLLs(dir) {
 		return "", ErrNoSource
 	}
-	if ok, err := patched(filepath.Join(dir, dlls[0])); err != nil {
+	switch v, err := variantOf(filepath.Join(dir, dlls[0])); {
+	case err != nil:
 		return "", err
-	} else if !ok {
+	case v == "":
 		return "", ErrNotPatched
+	case variant != "" && v != variant:
+		return "", ErrVariant
 	}
 	return dir, nil
 }

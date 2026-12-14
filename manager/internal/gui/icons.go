@@ -43,5 +43,6 @@ var (
 	iconCopy     = stroke(`<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>`)
 	iconPlay     = stroke(`<path d="M8 5.5v13l10.5-6.5L8 5.5z"/>`)
 	iconStop     = stroke(`<rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/>`)
+	iconQuad     = stroke(`<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/>`)
 	iconUndo     = stroke(`<path d="M8.5 6L4.5 10l4 4"/><path d="M4.5 10h9a6 6 0 0 1 0 12h-2" transform="translate(0 -3)"/>`)
 )

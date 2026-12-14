@@ -67,8 +67,10 @@ type Snapshot struct {
 	Direct    DirectStatus
 	DirectErr string
 
-	// ConfigErr is why the live settings file could not be written.
+	// ConfigErr is why the live settings file could not be written, and
+	// QVFRErr the same for the quad-view build's control file.
 	ConfigErr string
+	QVFRErr   string
 }
 
 // Store is the shared runtime state. It is safe for concurrent use.

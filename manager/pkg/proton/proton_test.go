@@ -159,14 +159,69 @@ func TestSourceZip(t *testing.T) {
 	}
 	zw.Close()
 	f.Close()
-	dir, err := Source(archive, filepath.Join(root, "cache"))
+	dir, err := Source(archive, filepath.Join(root, "cache"), VariantVRS)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(dir, "d3d11.dll")); got != "GazeVRS: init" {
 		t.Fatalf("unzipped = %q", got)
 	}
-	if _, err := Source(filepath.Join(root, "missing"), root); err == nil {
+	if _, err := Source(filepath.Join(root, "missing"), root, ""); err == nil {
 		t.Fatal("missing source accepted")
+	}
+}
+
+func TestVariants(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Proton", targets[0])
+	write(t, filepath.Join(target, "d3d11.dll"), "original")
+	write(t, filepath.Join(target, "dxgi.dll"), "original")
+	vrs := filepath.Join(root, "dxvk")
+	write(t, filepath.Join(vrs, "d3d11.dll"), "GazeVRS: init")
+	write(t, filepath.Join(vrs, "dxgi.dll"), "dxgi")
+	// The quad-view build holds the gaze-VRS messages too.
+	quad := filepath.Join(root, "dxvk-qvfr")
+	write(t, filepath.Join(quad, "d3d11.dll"), "GazeVRS: init QVFR rendering enabled size=")
+	write(t, filepath.Join(quad, "dxgi.dll"), "dxgi")
+
+	if _, err := Source(vrs, root, VariantQVFR); !errors.Is(err, ErrVariant) {
+		t.Fatalf("VRS build taken as quad view: %v", err)
+	}
+	if _, err := Source(quad, root, VariantVRS); !errors.Is(err, ErrVariant) {
+		t.Fatalf("quad-view build taken as VRS: %v", err)
+	}
+	for _, c := range []struct{ dir, variant string }{{vrs, VariantVRS}, {quad, VariantQVFR}} {
+		if dir, err := Source(c.dir, root, c.variant); err != nil || dir != c.dir {
+			t.Fatalf("%s: %q, %v", c.variant, dir, err)
+		}
+		if _, err := Source(c.dir, root, ""); err != nil {
+			t.Fatalf("%s, any build: %v", c.variant, err)
+		}
+	}
+
+	if err := Apply(vrs, target); err != nil {
+		t.Fatal(err)
+	}
+	if st := Check(target, vrs); st.Variant != VariantVRS || !st.Current {
+		t.Fatalf("VRS installed: %+v", st)
+	}
+	// Changing builds goes over the patched one and keeps Proton's own.
+	if err := Apply(quad, target); err != nil {
+		t.Fatal(err)
+	}
+	if st := Check(target, quad); st.Variant != VariantQVFR || !st.Current || !st.Backup {
+		t.Fatalf("quad view installed: %+v", st)
+	}
+	if st := Check(target, vrs); st.Variant != VariantQVFR || st.Current {
+		t.Fatalf("against the other build: %+v", st)
+	}
+	if got := read(t, filepath.Join(target, backupName, "d3d11.dll")); got != "original" {
+		t.Fatalf("backup = %q", got)
+	}
+	if err := Restore(target); err != nil {
+		t.Fatal(err)
+	}
+	if st := Check(target, ""); st.Patched || st.Variant != "" {
+		t.Fatalf("restored: %+v", st)
 	}
 }

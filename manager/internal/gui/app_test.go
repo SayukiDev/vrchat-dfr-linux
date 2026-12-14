@@ -12,6 +12,7 @@ import (
 	"dfrmanager/options"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/proton"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -35,11 +36,21 @@ func fixture(t *testing.T) (*App, *ui.Tester, string) {
 	src := filepath.Join(root, "dist/dxvk")
 	write(filepath.Join(src, "d3d11.dll"), "GazeVRS: init")
 	write(filepath.Join(src, "dxgi.dll"), "dxgi")
+	quad := filepath.Join(root, "dist/dxvk-qvfr")
+	write(filepath.Join(quad, "d3d11.dll"), "GazeVRS: init QVFR rendering enabled")
+	write(filepath.Join(quad, "dxgi.dll"), "dxgi")
 
 	opt := options.NewOptions(filepath.Join(root, "settings.json"))
-	opt.DLLSource = src
+	opt.DLLSource, opt.DLLSourceQVFR = src, quad
 	opt.ConfigPath = filepath.Join(root, "config")
+	opt.QVFRPath = filepath.Join(root, "qvfr")
 	opt.AddHook(func(o *options.Options) error { return dfrconfig.Write(o.ConfigPath, o.DFR) })
+	opt.AddHook(func(o *options.Options) error {
+		if !o.QuadView() {
+			return nil
+		}
+		return qvfrconfig.Write(o.QVFRPath, o.QVFR, o.GazePath)
+	})
 	a := New(opt, state.New())
 	a.Find = func() []proton.Install {
 		in, _ := proton.At(filepath.Join(root, "GE-Proton"))
@@ -165,5 +176,71 @@ func TestPages(t *testing.T) {
 
 	if !strings.Contains(a.launchOptions(), "DXVK_GAZE_CONFIG=") {
 		t.Fatalf("launch options lack the config path: %s", a.launchOptions())
+	}
+}
+
+func TestQuadViewBuild(t *testing.T) {
+	a, tt, target := fixture(t)
+	// The page of the quad views is not there for the VRS build.
+	if tt.HasText("Quad View 設定") {
+		t.Fatalf("quad-view page offered: %v", tt.Texts())
+	}
+	vrs := a.launchOptions()
+	if strings.Contains(vrs, "QVFR") {
+		t.Fatalf("VRS launch options: %s", vrs)
+	}
+	click(t, tt, "インストール")
+	click(t, tt, "GE-Proton にインストール")
+
+	click(t, tt, "VRS + Quad View (実験版)")
+	if !a.opt.QuadView() || a.srcDir != a.opt.DLLSourceQVFR {
+		t.Fatalf("variant = %q, source = %q", a.opt.Variant, a.srcDir)
+	}
+	if !tt.HasText("状態: パッチ版をインストール済み (VRS。選択中の種類とは別です)") {
+		t.Fatalf("other build installed: %v", tt.Texts())
+	}
+	snapshot(t, tt, "install-qvfr")
+	click(t, tt, "GE-Proton に入れ替え")
+	data, _ := os.ReadFile(filepath.Join(target, "d3d11.dll"))
+	if !strings.Contains(string(data), "QVFR rendering enabled") {
+		t.Fatalf("d3d11.dll = %q", data)
+	}
+	if !tt.HasText("状態: パッチ版をインストール済み (最新)") {
+		t.Fatalf("after change: %v", tt.Texts())
+	}
+
+	want := "DXVK_QVFR=1 DXVK_QVFR_CONTROL_FILE='" + qvfrconfig.WinePath(a.opt.QVFRPath) + "' %command%"
+	if got := a.launchOptions(); got != want {
+		t.Fatalf("launch options:\n got %s\nwant %s", got, want)
+	}
+	a.opt.QVFRWithVRS = true
+	if got := a.launchOptions(); !strings.HasPrefix(got, "DXVK_QVFR=1 ") || !strings.HasSuffix(got, vrs) {
+		t.Fatalf("with VRS: %s", got)
+	}
+
+	click(t, tt, "Quad View 設定")
+	if !tt.HasText("実験的な機能です") {
+		t.Fatalf("quad-view page: %v", tt.Texts())
+	}
+	snapshot(t, tt, "qvfr")
+	a.opt.QVFR.Scale = 0.25
+	tt.Frame()
+	if a.quadScale != 25 {
+		t.Fatalf("drafts not refreshed: %v", a.quadScale)
+	}
+	click(t, tt, "初期値に戻す")
+	data, err := os.ReadFile(a.opt.QVFRPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); got != qvfrconfig.New().Text(qvfrconfig.WinePath(a.opt.GazePath)) {
+		t.Fatalf("control file:\n%s", got)
+	}
+
+	// Back on the VRS build, the page goes away with its entry.
+	a.opt.Variant = proton.VariantVRS
+	tt.Frame()
+	if a.page != pageInstall || tt.HasText("Quad View 設定") {
+		t.Fatalf("page = %v: %v", a.page, tt.Texts())
 	}
 }
