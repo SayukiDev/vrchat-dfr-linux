@@ -47,9 +47,11 @@ type Host struct {
 
 	// Change, if set, is called with the DFR settings as the panel changed
 	// them, from the overlay's goroutine, and ChangeQuad likewise with
-	// those of the quad views.
+	// those of the quad views, and ChangeMode with whether the quad views
+	// are the way to draw, as the panel chose.
 	Change     func(dfrconfig.Settings)
 	ChangeQuad func(qvfrconfig.Settings)
+	ChangeMode func(quad bool)
 	// Icon, if set before Run, is the PNG shown for the panel in the
 	// dashboard's bar.
 	Icon []byte
@@ -166,6 +168,15 @@ func (h *Host) NewPanel() *Panel {
 			h.dirty.Store(true)
 			if h.ChangeQuad != nil {
 				h.ChangeQuad(s)
+			}
+		},
+		SetMode: func(quad bool) {
+			h.mu.Lock()
+			h.quadOn = quad
+			h.mu.Unlock()
+			h.dirty.Store(true)
+			if h.ChangeMode != nil {
+				h.ChangeMode(quad)
 			}
 		},
 	}

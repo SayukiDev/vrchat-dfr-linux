@@ -97,18 +97,14 @@ func TestQuadPanel(t *testing.T) {
 	p := &Panel{St: state.New(),
 		Get: func() dfrconfig.Settings { return s }, Set: func(n dfrconfig.Settings) { s = n },
 		GetQuad: func() (qvfrconfig.Settings, bool) { return q, quad },
-		SetQuad: func(n qvfrconfig.Settings) { q = n }}
+		SetQuad: func(n qvfrconfig.Settings) { q = n },
+		SetMode: func(on bool) { quad = on }}
 	tt := ui.NewTesterWith(p.View, Width, Height, ui.TesterOptions{Dark: true})
 	tt.SetScale(Scale)
 	tt.Frame()
 	// With VRS the way, the panel is the one of VRS.
 	if !tt.HasText("フル解像度の範囲") || tt.HasText("全体の解像度") {
 		t.Fatalf("VRS panel: %v", tt.Texts())
-	}
-	quad = true
-	tt.Frame()
-	if tt.HasText("フル解像度の範囲") || !tt.HasText("全体の解像度") || !tt.HasText("Quad View") {
-		t.Fatalf("quad panel: %v", tt.Texts())
 	}
 	click := func(label string) {
 		t.Helper()
@@ -120,6 +116,21 @@ func TestQuadPanel(t *testing.T) {
 		tt.Advance(300 * time.Millisecond)
 		tt.Frame()
 	}
+	// The keys at the top choose the way, and the panel shows its settings.
+	click("Quad View")
+	if !quad || tt.HasText("フル解像度の範囲") || !tt.HasText("全体の解像度") {
+		t.Fatalf("quad panel: %v %v", quad, tt.Texts())
+	}
+	click("VRS")
+	if quad || !tt.HasText("フル解像度の範囲") {
+		t.Fatalf("back to VRS: %v %v", quad, tt.Texts())
+	}
+	click("Quad View")
+	click("有効")
+	if q.Enabled {
+		t.Fatalf("still enabled: %+v", q)
+	}
+	click("有効")
 	was := s
 	// The first − is the whole image's resolution.
 	click("−")

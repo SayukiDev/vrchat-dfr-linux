@@ -351,7 +351,7 @@ func (a *App) modeCard(c *ui.Context, t *theme.Theme) {
 		if a.opt.QuadView() && !a.quadReady() {
 			meta(c, t, "Quad View に対応したパッチが当たった Proton がありません。「パッチ」で対応したパッチを当ててください。")
 		}
-		meta(c, t, "方式を変えたら、起動オプションを貼り直してから VRChat を起動し直してください。Proton に入っているパッチが方式に対応している必要があります。")
+		meta(c, t, "Quad View を選んだときの起動オプションは両方の方式を有効にするので、それで起動したゲームは、ここや SteamVR のパネルで方式を変えるとその場で切り替わります。VRS の起動オプションで起動したゲームを Quad View にするには、起動オプションを貼り直して VRChat を起動し直してください。Proton に入っているパッチが方式に対応している必要があります。")
 		actions(c, func() {
 			outlinedButton(c, "パッチを開く").OnClick(func() { a.show(pageInstall) })
 		})

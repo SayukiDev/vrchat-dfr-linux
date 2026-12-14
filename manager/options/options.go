@@ -110,6 +110,37 @@ func (c *Config) TakeEyeSize(width, height int) bool {
 // QuadView says the game is to draw in quad views.
 func (c *Config) QuadView() bool { return c.Variant == proton.VariantQVFR }
 
+// SetQuadView chooses the way the game is to draw.
+func (c *Config) SetQuadView(on bool) {
+	c.Variant = proton.VariantVRS
+	if on {
+		c.Variant = proton.VariantQVFR
+	}
+}
+
+// LiveDFR is what the VRS of the game is to follow now. A game started with
+// both ways on follows the one chosen: with quad views chosen, the areas
+// take in the whole image, which leaves every shading rate full, and nothing
+// is drawn over it.
+func (c *Config) LiveDFR() dfrconfig.Settings {
+	s := c.DFR
+	if c.QuadView() {
+		s.FullArea, s.MidArea = 100, 100
+		s.Frame, s.Dot, s.Idle = 0, false, false
+	}
+	return s
+}
+
+// LiveQVFR is what the quad views of the game are to follow now: off while
+// VRS is the way chosen.
+func (c *Config) LiveQVFR() qvfrconfig.Settings {
+	s := c.QVFR
+	if !c.QuadView() {
+		s.Enabled = false
+	}
+	return s
+}
+
 type HookFunc func(o *Options) error
 
 type Options struct {

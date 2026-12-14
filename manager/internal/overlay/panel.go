@@ -28,6 +28,9 @@ const (
 	keyGap     = 8
 	// areaStep is how far a press of - or + moves an area, in percent.
 	areaStep = 5
+	// The keys at the top that choose the way of drawing.
+	modeWidth  = 132
+	modeHeight = 44
 )
 
 // Panel is the view shown in VR. It belongs to the goroutine that draws it.
@@ -41,6 +44,9 @@ type Panel struct {
 	// GetQuad the panel is of the VRS settings only.
 	GetQuad func() (qvfrconfig.Settings, bool)
 	SetQuad func(qvfrconfig.Settings)
+	// SetMode chooses the way the game draws: the quad views or VRS. With
+	// it the panel has the two keys that choose.
+	SetMode func(quad bool)
 	St      *state.Store
 }
 
@@ -53,7 +59,23 @@ var (
 // Under a pointer it takes a color of another hue than its neighbors: a
 // shade lighter cannot be told apart at the end of a laser.
 func (p *Panel) key(c *ui.Context, t *theme.Theme, label string, chosen bool) bool {
-	b := ui.ButtonBase(c).Grow(1).Basis(0).Height(keyHeight).Radius(16).Center().Label(label)
+	// The signs of the steppers are drawn larger than the words.
+	size := float32(18)
+	if len([]rune(label)) == 1 {
+		size = 28
+	}
+	return p.press(c, ui.ButtonBase(c).Grow(1).Basis(0).Height(keyHeight).Radius(16), t, label, chosen, size)
+}
+
+// modeKey is one of the two keys at the top that choose the way of drawing.
+func (p *Panel) modeKey(c *ui.Context, t *theme.Theme, label string, chosen bool) bool {
+	return p.press(c, ui.ButtonBase(c).Width(modeWidth).Height(modeHeight).Radius(modeHeight/2), t, label, chosen, 16)
+}
+
+// press gives the button b the look of a key and reports whether it was
+// clicked.
+func (p *Panel) press(c *ui.Context, b ui.Element, t *theme.Theme, label string, chosen bool, size float32) bool {
+	b.Center().Label(label)
 	bg, fg, edge := t.Scheme.SurfaceContainerHighest, t.Scheme.OnSurface, ui.Transparent
 	if chosen {
 		bg, fg = t.Scheme.Primary, t.Scheme.OnPrimary
@@ -78,11 +100,6 @@ func (p *Panel) key(c *ui.Context, t *theme.Theme, label string, chosen bool) bo
 		pose = ui.Pose{Scale: 1.04}
 	}
 	b.AnimatePose(pose, ui.Snappy)
-	// The signs of the steppers are drawn larger than the words.
-	size := float32(18)
-	if len([]rune(label)) == 1 {
-		size = 28
-	}
 	b.Children(func() {
 		ui.Text(c, label).FontSize(size).FontWeight(600).SingleLine()
 	})
@@ -141,6 +158,8 @@ func (p *Panel) View(c *ui.Context) {
 		q, quad = p.GetQuad()
 	}
 	wasQuad := q
+	// mode is the way of drawing after this frame.
+	mode := quad
 
 	label := func(text string) {
 		ui.Text(c, text).FontSize(16).TextColor(t.Scheme.OnSurfaceVariant).SingleLine()
@@ -148,8 +167,19 @@ func (p *Panel) View(c *ui.Context) {
 	ui.Column(c).Fill().Background(t.Scheme.SurfaceContainer).Padding(22, 26).Gap(16).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Text(c, "DFR Manager").FontSize(24).FontWeight(700).TextColor(t.Scheme.OnSurface)
-			if quad {
-				// Which settings these are: the two ways share the panel.
+			switch {
+			case p.SetMode != nil && p.GetQuad != nil:
+				// The way of drawing, which is also whose settings these
+				// are: the two ways share the panel.
+				ui.Row(c).Gap(keyGap).Children(func() {
+					if p.modeKey(c.Key("mode-vrs"), t, "VRS", !quad) {
+						mode = false
+					}
+					if p.modeKey(c.Key("mode-quad"), t, "Quad View", quad) {
+						mode = true
+					}
+				})
+			case quad:
 				ui.Row(c).Padding(6, 14).Radius(16).Background(t.Scheme.PrimaryContainer).Children(func() {
 					ui.Text(c, "Quad View").FontSize(15).FontWeight(600).TextColor(t.Scheme.OnPrimaryContainer).SingleLine()
 				})
@@ -217,6 +247,9 @@ func (p *Panel) View(c *ui.Context) {
 		s.Normalize()
 		p.Set(s)
 	}
+	if mode != quad && p.SetMode != nil {
+		p.SetMode(mode)
+	}
 	if q != wasQuad && p.SetQuad != nil {
 		q.Normalize()
 		p.SetQuad(q)
@@ -250,7 +283,7 @@ func (p *Panel) quadKeys(c *ui.Context, t *theme.Theme, q *qvfrconfig.Settings, 
 		ui.Column(c).Grow(1).Basis(0).Gap(keyGap).Children(func() {
 			label("描画")
 			ui.Row(c).FillWidth().Gap(keyGap).Children(func() {
-				if p.key(c.Key("enabled"), t, "Quad View", q.Enabled) {
+				if p.key(c.Key("enabled"), t, "有効", q.Enabled) {
 					q.Enabled = !q.Enabled
 				}
 				// The fade goes round its steps: a key is easier to hit

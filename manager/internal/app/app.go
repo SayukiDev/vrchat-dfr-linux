@@ -178,6 +178,7 @@ func (a *App) ready() {
 	a.host.InputDir = filepath.Join(dataDir(os.UserCacheDir()), "input")
 	a.host.Change = a.changedInVR
 	a.host.ChangeQuad = a.changedQuadInVR
+	a.host.ChangeMode = a.changedModeInVR
 	go a.host.Run(a.ctx)
 
 	a.openMain()
@@ -248,10 +249,12 @@ func (a *App) followConfig() {
 		gaze  string
 	)
 	write := func(o *options.Options) error {
-		if o.ConfigPath == path && o.GazePath == gaze && o.DFR == wrote {
+		// With quad views chosen, VRS is told to leave the image alone.
+		live := o.LiveDFR()
+		if o.ConfigPath == path && o.GazePath == gaze && live == wrote {
 			return nil
 		}
-		err := dfrconfig.Write(o.ConfigPath, o.DFR)
+		err := dfrconfig.Write(o.ConfigPath, live)
 		if err == nil {
 			// DXVK does not watch the settings file: it reloads it when
 			// the settings revision in the gaze file moves.
@@ -263,7 +266,7 @@ func (a *App) followConfig() {
 		if err != nil {
 			msg = err.Error()
 		} else {
-			wrote, path, gaze = o.DFR, o.ConfigPath, o.GazePath
+			wrote, path, gaze = live, o.ConfigPath, o.GazePath
 		}
 		a.st.Update(func(s *state.Snapshot) { s.ConfigErr = msg })
 		return err
@@ -301,8 +304,9 @@ func (a *App) followEyeSize() {
 }
 
 // followQVFR writes the quad-view build's control file as the manager starts
-// and as the settings change, while that build is the one chosen. DXVK reads
-// the file again every quarter second, so nothing has to tell it.
+// and as the settings change. With VRS chosen it says the quad views are
+// off, so that a game started with both ways on follows the choice. DXVK
+// reads the file again every quarter second, so nothing has to tell it.
 func (a *App) followQVFR() {
 	var (
 		wrote qvfrconfig.Settings
@@ -310,20 +314,16 @@ func (a *App) followQVFR() {
 		gaze  string
 	)
 	write := func(o *options.Options) error {
-		if !o.QuadView() {
-			path = ""
-			a.st.Update(func(s *state.Snapshot) { s.QVFRErr = "" })
+		live := o.LiveQVFR()
+		if o.QVFRPath == path && o.GazePath == gaze && live == wrote {
 			return nil
 		}
-		if o.QVFRPath == path && o.GazePath == gaze && o.QVFR == wrote {
-			return nil
-		}
-		err := qvfrconfig.Write(o.QVFRPath, o.QVFR, o.GazePath)
+		err := qvfrconfig.Write(o.QVFRPath, live, o.GazePath)
 		msg := ""
 		if err != nil {
 			msg = err.Error()
 		} else {
-			wrote, path, gaze = o.QVFR, o.QVFRPath, o.GazePath
+			wrote, path, gaze = live, o.QVFRPath, o.GazePath
 		}
 		a.st.Update(func(s *state.Snapshot) { s.QVFRErr = msg })
 		return err
@@ -357,6 +357,23 @@ func (a *App) changedQuadInVR(s qvfrconfig.Settings) {
 		if err := a.opt.Apply(); err != nil {
 			slog.Warn("設定を適用できません", "err", err)
 		}
+		a.ui.Invalidate()
+	})
+}
+
+// changedModeInVR takes the way of drawing as the panel chose it. The files
+// the game reads follow, so a game started with both ways on changes over
+// as it runs.
+func (a *App) changedModeInVR(quad bool) {
+	mygo.RunOnMain(func() {
+		if a.opt.QuadView() == quad {
+			return
+		}
+		a.opt.SetQuadView(quad)
+		if err := a.opt.Apply(); err != nil {
+			slog.Warn("設定を適用できません", "err", err)
+		}
+		a.ui.ModeChanged()
 		a.ui.Invalidate()
 	})
 }

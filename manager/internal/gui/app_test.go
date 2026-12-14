@@ -47,10 +47,7 @@ func fixture(t *testing.T) (*App, *ui.Tester, string) {
 	opt.QVFRPath = filepath.Join(root, "qvfr")
 	opt.AddHook(func(o *options.Options) error { return dfrconfig.Write(o.ConfigPath, o.DFR) })
 	opt.AddHook(func(o *options.Options) error {
-		if !o.QuadView() {
-			return nil
-		}
-		return qvfrconfig.Write(o.QVFRPath, o.QVFR, o.GazePath)
+		return qvfrconfig.Write(o.QVFRPath, o.LiveQVFR(), o.GazePath)
 	})
 	a := New(opt, state.New())
 	// The patches built in.
@@ -228,7 +225,8 @@ func TestQuadViewMode(t *testing.T) {
 	if tt.HasText("解像度の範囲") || !tt.HasText("ゲームの描画先") || !tt.HasText("実験的な機能です") {
 		t.Fatalf("quad-view settings: %v", tt.Texts())
 	}
-	want := "DXVK_QVFR=1 DXVK_QVFR_CONTROL_FILE='" + qvfrconfig.WinePath(a.opt.QVFRPath) + "' %command%"
+	// Both ways are on in the options, so the way can change as the game runs.
+	want := strings.TrimSuffix(vrs, " %command%") + " DXVK_QVFR=1 DXVK_QVFR_CONTROL_FILE='" + qvfrconfig.WinePath(a.opt.QVFRPath) + "' %command%"
 	if got := a.launchOptions(); got != want {
 		t.Fatalf("launch options:\n got %s\nwant %s", got, want)
 	}

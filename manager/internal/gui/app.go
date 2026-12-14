@@ -510,7 +510,14 @@ func (a *App) patchedCount() int {
 	return n
 }
 
-// launchOptions is what the game's launch options should be, for the build
+// ModeChanged takes the way of drawing as it was chosen elsewhere: the panel
+// in VR. It is the main thread's.
+func (a *App) ModeChanged() {
+	a.variantIdx = indexOf(variants, a.opt.Variant)
+	a.scan()
+}
+
+// launchOptions is what the game's launch options should be, for the way
 // chosen.
 func (a *App) launchOptions() string {
 	o := a.opt
@@ -518,8 +525,11 @@ func (a *App) launchOptions() string {
 	if !o.QuadView() {
 		return vrs
 	}
-	// Without DXVK_GAZE_VRS the build shades everything at full rate.
-	return strings.Join(qvfrconfig.Env(o.QVFRPath), " ") + " %command%"
+	// Both ways are turned on, and the files the game reads say which one
+	// draws: the way can then be changed as the game runs. The quad views
+	// have their cost with VRS chosen too, so they are not in its options.
+	const command = " %command%"
+	return strings.TrimSuffix(vrs, command) + " " + strings.Join(qvfrconfig.Env(o.QVFRPath), " ") + command
 }
 
 func (a *App) bridgeRunning() bool { return a.Bridge != nil && a.Bridge.Running() }
