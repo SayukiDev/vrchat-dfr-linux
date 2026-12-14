@@ -177,6 +177,7 @@ func (a *App) ready() {
 	a.host.Icon = a.cfg.Icon
 	a.host.InputDir = filepath.Join(dataDir(os.UserCacheDir()), "input")
 	a.host.Change = a.changedInVR
+	a.host.ChangeQuad = a.changedQuadInVR
 	go a.host.Run(a.ctx)
 
 	a.openMain()
@@ -338,6 +339,21 @@ func (a *App) followQVFR() {
 func (a *App) changedInVR(s dfrconfig.Settings) {
 	mygo.RunOnMain(func() {
 		a.opt.DFR = s
+		if err := a.opt.Apply(); err != nil {
+			slog.Warn("設定を適用できません", "err", err)
+		}
+		a.ui.Invalidate()
+	})
+}
+
+// changedQuadInVR takes the quad views' settings as the panel changed them.
+// What the panel does not show is the window's: the size of the game's image
+// may have been taken from SteamVR since the panel last read the settings.
+func (a *App) changedQuadInVR(s qvfrconfig.Settings) {
+	mygo.RunOnMain(func() {
+		q := &a.opt.QVFR
+		q.Enabled, q.Scale, q.Focus, q.FocusScale = s.Enabled, s.Scale, s.Focus, s.FocusScale
+		q.Fade, q.Outline, q.FixedGaze = s.Fade, s.Outline, s.FixedGaze
 		if err := a.opt.Apply(); err != nil {
 			slog.Warn("設定を適用できません", "err", err)
 		}

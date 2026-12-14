@@ -5,10 +5,12 @@ package overlay
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"dfrmanager/internal/state"
 	"dfrmanager/pkg/dfrconfig"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/harukizmoe/mayu/theme"
@@ -33,7 +35,13 @@ type Panel struct {
 	// Get returns the settings as they are, and Set applies new ones.
 	Get func() dfrconfig.Settings
 	Set func(dfrconfig.Settings)
-	St  *state.Store
+	// GetQuad returns the settings of the quad views and whether those are
+	// the way the game draws, and SetQuad applies new ones. While they are
+	// the way, the panel shows them in place of the VRS settings. Without
+	// GetQuad the panel is of the VRS settings only.
+	GetQuad func() (qvfrconfig.Settings, bool)
+	SetQuad func(qvfrconfig.Settings)
+	St      *state.Store
 }
 
 var (
@@ -125,12 +133,27 @@ func (p *Panel) View(c *ui.Context) {
 		snap = p.St.Get()
 	}
 
+	var (
+		q    qvfrconfig.Settings
+		quad bool
+	)
+	if p.GetQuad != nil {
+		q, quad = p.GetQuad()
+	}
+	wasQuad := q
+
 	label := func(text string) {
 		ui.Text(c, text).FontSize(16).TextColor(t.Scheme.OnSurfaceVariant).SingleLine()
 	}
 	ui.Column(c).Fill().Background(t.Scheme.SurfaceContainer).Padding(22, 26).Gap(16).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Text(c, "DFR Manager").FontSize(24).FontWeight(700).TextColor(t.Scheme.OnSurface)
+			if quad {
+				// Which settings these are: the two ways share the panel.
+				ui.Row(c).Padding(6, 14).Radius(16).Background(t.Scheme.PrimaryContainer).Children(func() {
+					ui.Text(c, "Quad View").FontSize(15).FontWeight(600).TextColor(t.Scheme.OnPrimaryContainer).SingleLine()
+				})
+			}
 			ui.Spacer(c)
 			text, ok := gazeText(snap)
 			bg, fg := t.Scheme.TertiaryContainer, t.Scheme.OnTertiaryContainer
@@ -142,6 +165,10 @@ func (p *Panel) View(c *ui.Context) {
 			})
 		})
 
+		if quad {
+			p.quadKeys(c, t, &q, label)
+			return
+		}
 		ui.Row(c).FillWidth().Grow(1).Gap(28).AlignItems(ui.Start).Children(func() {
 			// The areas on the left, what is drawn past and over them on
 			// the right.
@@ -190,4 +217,65 @@ func (p *Panel) View(c *ui.Context) {
 		s.Normalize()
 		p.Set(s)
 	}
+	if q != wasQuad && p.SetQuad != nil {
+		q.Normalize()
+		p.SetQuad(q)
+	}
+}
+
+// fadeSteps are the widths of the blend between the two views that the
+// fade key goes through, in pixels.
+var fadeSteps = []int{0, 8, 16, 32}
+
+// quadKeys is the panel's body for the quad views: the sizes of the two
+// views on the left, what is turned on and off on the right. The size of the
+// game's image and its anti-aliasing are set once, in the window.
+func (p *Panel) quadKeys(c *ui.Context, t *theme.Theme, q *qvfrconfig.Settings, label func(string)) {
+	// Settings are fractions kept as whole percents, so that steps there
+	// and back end where they began.
+	percent := func(key, name string, v *float64, lo float64) {
+		was := math.Round(*v * 100)
+		// The lowest step is the least the setting takes, not zero.
+		if now := p.stepper(c.Key(key), t, name, "−", "＋", was, lo*100, 100); now != was {
+			*v = now / 100
+		}
+	}
+	ui.Row(c).FillWidth().Grow(1).Gap(28).AlignItems(ui.Start).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).Gap(18).Children(func() {
+			percent("scale", "全体の解像度", &q.Scale, qvfrconfig.ScaleMin)
+			percent("focus", "注視の範囲", &q.Focus, qvfrconfig.FocusMin)
+			percent("focus-scale", "注視の解像度", &q.FocusScale, qvfrconfig.ScaleMin)
+			label("割合は片目の画像の一辺に対するものです")
+		})
+		ui.Column(c).Grow(1).Basis(0).Gap(keyGap).Children(func() {
+			label("描画")
+			ui.Row(c).FillWidth().Gap(keyGap).Children(func() {
+				if p.key(c.Key("enabled"), t, "Quad View", q.Enabled) {
+					q.Enabled = !q.Enabled
+				}
+				// The fade goes round its steps: a key is easier to hit
+				// with a laser than a slider is to drag.
+				if p.key(c.Key("fade"), t, fmt.Sprintf("ぼかし %d px", q.Fade), q.Fade > 0) {
+					next := fadeSteps[0]
+					for _, step := range fadeSteps {
+						if step > q.Fade {
+							next = step
+							break
+						}
+					}
+					q.Fade = next
+				}
+			})
+			ui.Box(c).Height(6)
+			label("デバッグ表示")
+			ui.Row(c).FillWidth().Gap(keyGap).Children(func() {
+				if p.key(c.Key("outline"), t, "範囲の枠", q.Outline) {
+					q.Outline = !q.Outline
+				}
+				if p.key(c.Key("fixed"), t, "中央に固定", q.FixedGaze) {
+					q.FixedGaze = !q.FixedGaze
+				}
+			})
+		})
+	})
 }

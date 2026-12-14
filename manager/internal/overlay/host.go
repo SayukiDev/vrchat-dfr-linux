@@ -16,6 +16,7 @@ import (
 	"dfrmanager/options"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/openvr"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -45,8 +46,10 @@ type Host struct {
 	st *state.Store
 
 	// Change, if set, is called with the DFR settings as the panel changed
-	// them, from the overlay's goroutine.
-	Change func(dfrconfig.Settings)
+	// them, from the overlay's goroutine, and ChangeQuad likewise with
+	// those of the quad views.
+	Change     func(dfrconfig.Settings)
+	ChangeQuad func(qvfrconfig.Settings)
 	// Icon, if set before Run, is the PNG shown for the panel in the
 	// dashboard's bar.
 	Icon []byte
@@ -62,6 +65,10 @@ type Host struct {
 	// size is whether the size of an eye's image is wanted of SteamVR,
 	// for the quad views.
 	size bool
+	// quad is the settings of the quad views, and quadOn whether those are
+	// the way the game draws: the panel then shows them.
+	quad   qvfrconfig.Settings
+	quadOn bool
 	// width is the panel's width in the dashboard, in meters.
 	width float32
 	dfr   dfrconfig.Settings
@@ -72,11 +79,13 @@ type Host struct {
 func NewHost(opt *options.Options, st *state.Store) *Host {
 	h := &Host{st: st, enabled: opt.Overlay.Enabled, dfr: opt.DFR,
 		gaze: opt.GazeSource == options.SourceSteamVR, gazePath: opt.GazePath,
-		size:  opt.QuadView() && opt.QVFRAutoSize,
+		size: opt.QuadView() && opt.QVFRAutoSize,
+		quad: opt.QVFR, quadOn: opt.QuadView(),
 		width: float32(opt.Overlay.Width)}
 	opt.AddHook(func(o *options.Options) error {
 		h.mu.Lock()
-		redraw := h.dfr != o.DFR
+		redraw := h.dfr != o.DFR || h.quad != o.QVFR || h.quadOn != o.QuadView()
+		h.quad, h.quadOn = o.QVFR, o.QuadView()
 		h.enabled, h.dfr = o.Overlay.Enabled, o.DFR
 		h.gaze, h.gazePath = o.GazeSource == options.SourceSteamVR, o.GazePath
 		h.size = o.QuadView() && o.QVFRAutoSize
@@ -143,6 +152,20 @@ func (h *Host) NewPanel() *Panel {
 			h.dirty.Store(true)
 			if h.Change != nil {
 				h.Change(s)
+			}
+		},
+		GetQuad: func() (qvfrconfig.Settings, bool) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.quad, h.quadOn
+		},
+		SetQuad: func(s qvfrconfig.Settings) {
+			h.mu.Lock()
+			h.quad = s
+			h.mu.Unlock()
+			h.dirty.Store(true)
+			if h.ChangeQuad != nil {
+				h.ChangeQuad(s)
 			}
 		},
 	}

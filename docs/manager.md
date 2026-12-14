@@ -104,8 +104,13 @@ the settings, at startup and on every change, by rename. DXVK takes that file
 whole or not at all and falls back to its own default for a key left out, so
 all the keys the manager owns are written every time, normalised first: a
 value out of range would have DXVK refuse the rest too. Nothing tells DXVK to
-read it; it does every quarter second. The settings are those of the page
-only; the SteamVR dashboard panel does not show them.
+read it; it does every quarter second. While quad views are chosen the
+SteamVR dashboard panel shows their settings in place of those of VRS: the
+resolution of the two views, the size of the sharp one, the views on and
+off, the fade, and the two debug displays. The size of the game's image and
+its anti-aliasing are set once and stay in the window; what the panel
+changes is merged into the settings, so a size taken from SteamVR meanwhile
+is not put back.
 
 The size of the game's image is one of them, and with `qvfr_auto_size` (on
 unless turned off) it is not typed: the SteamVR session asks

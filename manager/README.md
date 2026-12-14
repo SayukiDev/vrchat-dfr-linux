@@ -35,7 +35,8 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   gives no gaze while both are shut, so the game goes to the outer rate for
   one who sleeps.
 - **SteamVR dashboard panel** – the same live settings as a tab of the SteamVR
-  dashboard, worked with SteamVR's laser. The manager connects when SteamVR is
+  dashboard, worked with SteamVR's laser: those of VRS, or those of the quad
+  views while they are the way chosen. The manager connects when SteamVR is
   up and never starts it.
 - **Launch options** – the line for VRChat's launch options, to copy.
 - **Quad views (experimental)** – the DFR settings page chooses between VRS
