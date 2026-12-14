@@ -8,9 +8,10 @@ Go with [MyGo](https://github.com/egoist/mygo) and
 
 - **Patch** – finds the Proton installs on the machine (Steam's own, the
   compatibility tools in your home and those of system packages), shows which
-  hold the patched DXVK, and patches, updates or restores them. The patched
-  DLLs are built into the manager; a folder or `.zip` of others can be chosen
-  by hand instead. Proton's own `d3d11.dll` and `dxgi.dll` are kept in
+  hold the patched DXVK, and patches, updates or restores them. The patches
+  are built into the manager and the one to apply is chosen from a list (VRS,
+  or VRS + Quad View); a folder or `.zip` of others can be chosen by hand
+  instead. Proton's own `d3d11.dll` and `dxgi.dll` are kept in
   `.dfr-backup/` beside them. A Proton owned by root (e.g. `proton-cachyos`
   from pacman) is changed through `pkexec`.
 - **Copy and patch** – copies a Proton to your compatibility tools as
@@ -39,10 +40,10 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   up and never starts it.
 - **Launch options** – the line for VRChat's launch options, to copy.
 - **Quad views (experimental)** – the DFR settings page chooses between VRS
-  and drawing in quad views. The choice decides which of the two built-in
-  builds is patched in and what the launch options are, so after changing it,
-  patch the Proton again, paste the launch options again and restart the
-  game. The patch page tells which of the two a Proton holds. With quad views
+  and drawing in quad views. The choice decides the launch options, so after
+  changing it, paste them again and restart the game. Quad views need the
+  "VRS + Quad View" patch in the Proton, chosen on the patch page; the
+  manager says so when the patch chosen cannot draw them. With quad views
   chosen, the page sets the resolution of the two views, the size of the
   sharp one and the image of the game they are used for, written to
   `/dev/shm/vrchat_qvfr_control`, which a running game reads again within a

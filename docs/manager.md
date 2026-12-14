@@ -46,8 +46,13 @@ Package-managed Protons are overwritten by their next update.
 
 ### Where the DLLs come from
 
-The patched DLLs of both builds are built into the manager
-(`pkg/dxvkembed`, a `go:embed` of `payload/<build>/*.dll.gz`).
+The patches are built into the manager (`pkg/dxvkembed`, a `go:embed` of
+`payload/<id>/`: both DLLs packed with gzip, and `name`, what the window
+calls the patch). The manager lists every folder there that holds both DLLs,
+and the one to apply is chosen on the patch page and kept as a setting
+(`patch`): another patch is another folder, with nothing else to change. A
+patch named in the settings that this manager does not hold falls back to
+the VRS one.
 `scripts/build-manager.sh` strips them, packs them with gzip and puts them
 there before building; they are not kept in git, and a plain `go build` gives
 a manager that holds none and says so. On use they are unpacked once under the
@@ -83,13 +88,12 @@ the folder or archive given as the source.
 Which way the game draws is chosen on the DFR settings page and kept as a
 setting (`variant`). It is chosen there and not live because VRS is turned on
 by `DXVK_GAZE_VRS=1`, which DXVK reads once at startup: changing the way
-means new launch options and a restart of the game in any case. The same
-choice picks the built-in build that is patched in, the VRS one for VRS, so
-that VRS never runs on the newer DXVK the quad-view build is based on. After
-changing it the Proton is patched again; a Proton holding the other build
-says so, and patching replaces it: the originals kept in `.dfr-backup/` are
-Proton's own, whichever patched build went over them. DLLs chosen by hand
-that cannot draw in quad views while those are chosen are warned about.
+means new launch options and a restart of the game in any case. The patch is
+a choice of its own and does not follow this one: there may be more patches
+than ways of drawing. A patch chosen that cannot draw in quad views while
+those are chosen is warned about on both pages. A Proton holding another
+patch than the one chosen says so, and patching replaces it: the originals
+kept in `.dfr-backup/` are Proton's own, whichever patch went over them.
 
 The launch options follow the choice: those of VRS, or `DXVK_QVFR=1` (and
 `DXVK_QVFR_CONTROL_FILE` for a control file elsewhere) for quad views.
