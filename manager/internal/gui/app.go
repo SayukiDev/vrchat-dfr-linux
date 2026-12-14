@@ -16,6 +16,7 @@ import (
 	"dfrmanager/options"
 	"dfrmanager/pkg/bridge"
 	"dfrmanager/pkg/dfrconfig"
+	"dfrmanager/pkg/dxvkembed"
 	"dfrmanager/pkg/gazeshm"
 	"dfrmanager/pkg/proton"
 	"dfrmanager/pkg/qvfrconfig"
@@ -33,7 +34,6 @@ const (
 	pageStatus page = iota
 	pageInstall
 	pageDFR
-	pageQVFR
 	pageBridge
 	pageOverlay
 	pageSettings
@@ -47,9 +47,8 @@ type navEntry struct {
 
 var navMain = []navEntry{
 	{pageStatus, iconStatus, "ステータス"},
-	{pageInstall, iconDownload, "インストール"},
+	{pageInstall, iconDownload, "パッチ"},
 	{pageDFR, iconTune, "DFR 設定"},
-	{pageQVFR, iconQuad, "Quad View 設定"},
 	{pageBridge, iconEye, "視線ブリッジ"},
 	{pageOverlay, iconHeadset, "オーバーレイ"},
 }
@@ -110,6 +109,12 @@ type App struct {
 	// archive of the patched DLLs is unpacked.
 	Find     func() []proton.Install
 	CacheDir string
+	// Embedded unpacks the DLLs built into the manager for a way of
+	// drawing and reports their folder, or dxvkembed.ErrNone. Clone copies
+	// a Proton and patches the copy. Both are the real ones unless a test
+	// sets others.
+	Embedded func(variant, cacheDir string) (string, error)
+	Clone    func(in proton.Install, name, srcDir string) (proton.Install, error)
 	// StartBridge and StopBridge run the bridge with the settings.
 	StartBridge func() error
 	StopBridge  func()
@@ -119,18 +124,19 @@ type App struct {
 
 	// The Protons found, the folder of the patched DLLs to install, and
 	// why there is none.
-	protons  []found
-	srcDir   string
-	srcErr   string
-	scanned  bool
-	scanning bool
+	protons []found
+	srcDir  string
+	srcErr  string
+	// srcVariant is the build the DLLs of srcDir are.
+	srcVariant string
+	scanned    bool
+	scanning   bool
 	// working is the Proton being installed to or restored, "" for none.
 	working string
 
 	// Drafts of the settings that apply on a button, not as they are
 	// typed: a half-typed path must not be acted on.
 	dllSource, customProton string
-	dllSourceQVFR           string
 	bridgePath              string
 	configPath, gazePath    string
 	qvfrPath                string
@@ -145,9 +151,11 @@ type App struct {
 	// panelWidth is the dashboard panel's width shown, in meters.
 	panelWidth float64
 	// sourceIdx is the gaze source shown as chosen, an index of sources,
-	// and variantIdx the build, an index of variants.
+	// variantIdx the way of drawing, an index of variants, and patchIdx
+	// where the DLLs come from, an index of patchSources.
 	sourceIdx  int
 	variantIdx int
+	patchIdx   int
 	// The quad views' sliders, in percent and pixels.
 	quadScale, quadFocus, quadFocusScale, quadFade float64
 	// lastQVFR is the settings those drafts were filled from.
@@ -162,7 +170,8 @@ type App struct {
 }
 
 func New(opt *options.Options, st *state.Store) *App {
-	a := &App{opt: opt, st: st, Find: proton.Find}
+	a := &App{opt: opt, st: st, Find: proton.Find, Embedded: dxvkembed.Extract,
+		Clone: func(in proton.Install, name, srcDir string) (proton.Install, error) { return in.Clone(name, srcDir) }}
 	a.loadDrafts()
 	return a
 }
@@ -201,10 +210,12 @@ var sources = []string{options.SourceBridge, options.SourceSteamVR}
 
 var variants = []string{proton.VariantVRS, proton.VariantQVFR}
 
+var patchSources = []string{options.PatchEmbedded, options.PatchManual}
+
 // variantLabel names a build of the patched DXVK.
 func variantLabel(v string) string {
 	if v == proton.VariantQVFR {
-		return "VRS + Quad View (実験版)"
+		return "VRS + Quad View"
 	}
 	return "VRS"
 }
@@ -248,8 +259,9 @@ func (a *App) loadDrafts() {
 	a.loadDFR()
 	a.loadQVFR()
 	a.dllSource, a.bridgePath = o.DLLSource, o.Bridge.Path
-	a.dllSourceQVFR, a.qvfrPath = o.DLLSourceQVFR, o.QVFRPath
+	a.qvfrPath = o.QVFRPath
 	a.variantIdx = indexOf(variants, o.Variant)
+	a.patchIdx = indexOf(patchSources, o.PatchSource)
 	a.configPath, a.gazePath = o.ConfigPath, o.GazePath
 	a.fixation = o.Bridge.Distance
 	a.panelWidth = o.Overlay.Width
@@ -319,14 +331,24 @@ func (a *App) scan() {
 		return
 	}
 	a.scanning = true
-	source, cache, custom, find := a.opt.Source(), a.CacheDir, a.customProton, a.Find
-	variant := a.opt.Variant
-	if a.opt.QuadView() && cache != "" {
-		// An archive of each build is unpacked to a folder of its own.
-		cache += "-qvfr"
-	}
+	source, cache, custom, find := a.opt.DLLSource, a.CacheDir, a.customProton, a.Find
+	variant, embedded, unpack := a.opt.Variant, a.opt.PatchSource == options.PatchEmbedded, a.Embedded
 	a.async(func() func() {
-		src, err := proton.Source(source, cache, variant)
+		var (
+			src string
+			err error
+		)
+		if embedded {
+			// The build that draws the way chosen.
+			src, err = unpack(variant, cache)
+		} else {
+			// Chosen by hand, whichever build it is.
+			src, err = proton.Source(source, filepath.Join(cache, "manual"), "")
+		}
+		built := ""
+		if err == nil {
+			built = proton.Check(src, "").Variant
+		}
 		var list []found
 		seen := map[string]bool{}
 		installs := find()
@@ -343,7 +365,7 @@ func (a *App) scan() {
 		}
 		return func() {
 			a.scanning, a.scanned = false, true
-			a.protons, a.srcDir, a.srcErr = list, src, ""
+			a.protons, a.srcDir, a.srcErr, a.srcVariant = list, src, "", built
 			if err != nil {
 				a.srcErr = err.Error()
 				if os.IsNotExist(err) {
@@ -376,6 +398,30 @@ func (a *App) change(c *ui.Context, in proton.Install, done string, work func() 
 	})
 }
 
+// clone copies the Proton under a name of its own and patches the copy,
+// leaving the Proton as it is. Copying a Proton takes a while, so it runs
+// aside.
+func (a *App) clone(c *ui.Context, in proton.Install, src string) {
+	if a.working != "" {
+		return
+	}
+	a.working = in.Target
+	name, work := proton.CloneName(in.Name), a.Clone
+	a.async(func() func() {
+		_, err := work(in, name, src)
+		return func() {
+			a.working = ""
+			if err != nil {
+				a.toastError(c, in.Name+" をコピーできませんでした", err)
+			} else {
+				mayu.ShowToast(c, mayu.ToastOptions{Title: name + " を作りました",
+					Description: "Steam を再起動すると、互換ツールの一覧に出ます。", Kind: mayu.ToastSuccess, Close: true})
+			}
+			a.scan()
+		}
+	})
+}
+
 // patchedCount is how many of the Protons found hold the patched DXVK.
 func (a *App) patchedCount() int {
 	n := 0
@@ -395,12 +441,8 @@ func (a *App) launchOptions() string {
 	if !o.QuadView() {
 		return vrs
 	}
-	quad := strings.Join(qvfrconfig.Env(o.QVFRPath), " ")
-	if o.QVFRWithVRS {
-		return quad + " " + vrs
-	}
 	// Without DXVK_GAZE_VRS the build shades everything at full rate.
-	return quad + " %command%"
+	return strings.Join(qvfrconfig.Env(o.QVFRPath), " ") + " %command%"
 }
 
 func (a *App) bridgeRunning() bool { return a.Bridge != nil && a.Bridge.Running() }
@@ -430,10 +472,6 @@ func (a *App) View(c *ui.Context) {
 	if a.opt.QVFR != a.lastQVFR {
 		a.loadQVFR()
 	}
-	// The quad views' page is only there for the build that has them.
-	if a.page == pageQVFR && !a.opt.QuadView() {
-		a.page = pageInstall
-	}
 	if !a.saveAt.IsZero() {
 		if wait := time.Until(a.saveAt); wait <= 0 {
 			a.saveAt = time.Time{}
@@ -462,8 +500,6 @@ func (a *App) View(c *ui.Context) {
 							a.installPage(c, t)
 						case pageDFR:
 							a.dfrPage(c, t, snap)
-						case pageQVFR:
-							a.qvfrPage(c, t, snap)
 						case pageBridge:
 							a.bridgePage(c, t, snap)
 						case pageOverlay:
@@ -538,10 +574,7 @@ func (a *App) sidebar(c *ui.Context, t *theme.Theme) {
 	open := min(max(col.AnimateTo("open", target, ui.Smooth), 0), 1)
 	col.Width(sidebarNarrow + (sidebarWide-sidebarNarrow)*open).Children(func() {
 		for _, n := range navMain {
-			if n.page == pageQVFR && !a.opt.QuadView() {
-				continue
-			}
-			if navItem(c.Key(int(n.page)), t, n.icon, n.label, a.page == n.page, open) {
+			if navItem(c, t, n.icon, n.label, a.page == n.page, open) {
 				a.show(n.page)
 			}
 		}

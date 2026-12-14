@@ -67,13 +67,16 @@ const (
 
 type Config struct {
 	Appearance Appearance `json:"appearance"`
-	// Variant is the build of the patched DXVK that is installed and that
-	// the launch options are made for: proton.VariantVRS or VariantQVFR.
+	// Variant is the way the game is to draw, which is also the build of
+	// the patched DXVK it needs and what the launch options are made for:
+	// proton.VariantVRS or VariantQVFR.
 	Variant string `json:"variant"`
+	// PatchSource is where the patched DLLs come from: PatchEmbedded for
+	// those built into the manager, PatchManual for DLLSource.
+	PatchSource string `json:"patch_source"`
 	// DLLSource is the folder or .zip holding the patched d3d11.dll and
-	// dxgi.dll, and DLLSourceQVFR the same for the quad-view build.
-	DLLSource     string `json:"dll_source"`
-	DLLSourceQVFR string `json:"dll_source_qvfr"`
+	// dxgi.dll, chosen by hand.
+	DLLSource string `json:"dll_source"`
 	// ConfigPath is the live settings file and GazePath the shared gaze
 	// file, as the host sees them.
 	ConfigPath string `json:"config_path"`
@@ -87,20 +90,16 @@ type Config struct {
 	// file as the host sees it.
 	QVFR     qvfrconfig.Settings `json:"qvfr"`
 	QVFRPath string              `json:"qvfr_path"`
-	// QVFRWithVRS also turns the shading rate on in the quad-view build.
-	QVFRWithVRS bool `json:"qvfr_with_vrs"`
 }
 
-// QuadView says the quad-view build is the one chosen.
+// Where the patched DLLs come from.
+const (
+	PatchEmbedded = "embedded"
+	PatchManual   = "manual"
+)
+
+// QuadView says the game is to draw in quad views.
 func (c *Config) QuadView() bool { return c.Variant == proton.VariantQVFR }
-
-// Source is the folder or .zip of the build chosen.
-func (c *Config) Source() string {
-	if c.QuadView() {
-		return c.DLLSourceQVFR
-	}
-	return c.DLLSource
-}
 
 type HookFunc func(o *Options) error
 
@@ -115,16 +114,17 @@ func NewOptions(path string) *Options {
 	return &Options{
 		path: path,
 		Config: &Config{
-			Appearance: Appearance{DynamicColor: true, Theme: ThemeDark},
-			Variant:    proton.VariantVRS,
-			QVFR:       qvfrconfig.New(),
-			QVFRPath:   qvfrconfig.DefaultPath,
-			ConfigPath: dfrconfig.DefaultPath,
-			GazePath:   gazeshm.DefaultPath,
-			GazeSource: SourceBridge,
-			Bridge:     Bridge{Verbose: true},
-			DFR:        dfrconfig.New(),
-			Overlay:    NewOverlay(),
+			Appearance:  Appearance{DynamicColor: true, Theme: ThemeDark},
+			Variant:     proton.VariantVRS,
+			PatchSource: PatchEmbedded,
+			QVFR:        qvfrconfig.New(),
+			QVFRPath:    qvfrconfig.DefaultPath,
+			ConfigPath:  dfrconfig.DefaultPath,
+			GazePath:    gazeshm.DefaultPath,
+			GazeSource:  SourceBridge,
+			Bridge:      Bridge{Verbose: true},
+			DFR:         dfrconfig.New(),
+			Overlay:     NewOverlay(),
 		},
 	}
 }
@@ -140,8 +140,14 @@ func (o *Options) Load() error {
 	}
 	o.lock.Lock()
 	defer o.lock.Unlock()
+	// Settings from before the DLLs were built in name no source: a folder
+	// chosen then is still the one used.
+	o.PatchSource = ""
 	if err := json.Unmarshal(data, o.Config); err != nil {
 		return err
+	}
+	if o.PatchSource == "" && o.DLLSource != "" {
+		o.PatchSource = PatchManual
 	}
 	o.DFR.Normalize()
 	if o.ConfigPath == "" {
@@ -159,6 +165,9 @@ func (o *Options) Load() error {
 	}
 	if o.Variant != proton.VariantQVFR {
 		o.Variant = proton.VariantVRS
+	}
+	if o.PatchSource != PatchEmbedded && o.PatchSource != PatchManual {
+		o.PatchSource = PatchEmbedded
 	}
 	o.QVFR.Normalize()
 	if o.QVFRPath == "" {

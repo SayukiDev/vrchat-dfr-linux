@@ -139,11 +139,6 @@ func (a *App) guessPaths() {
 			a.opt.DLLSource, changed = filepath.Dir(p), true
 		}
 	}
-	if a.opt.DLLSourceQVFR == "" {
-		if p := find("dist/dxvk-qvfr/d3d11.dll"); p != "" {
-			a.opt.DLLSourceQVFR, changed = filepath.Dir(p), true
-		}
-	}
 	if a.opt.Bridge.Path == "" {
 		if p := find("dist/gaze/openxr-gaze-bridge"); p != "" {
 			a.opt.Bridge.Path, changed = p, true

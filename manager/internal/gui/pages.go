@@ -9,6 +9,7 @@ import (
 	"dfrmanager/options"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
+	"dfrmanager/pkg/proton"
 	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo/ui"
@@ -67,7 +68,7 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		banner(c, t, bannerError, "Quad View の設定ファイルを書き込めませんでした", snap.QVFRErr)
 	case a.scanned && patched == 0:
 		banner(c, t, bannerWarning, "パッチ版 DXVK が入っていません",
-			"「インストール」で、VRChat に使う Proton にパッチ版 DXVK を入れてください。")
+			"「パッチ」で、VRChat に使う Proton にパッチを当ててください。")
 	case a.opt.GazeSource == options.SourceSteamVR && snap.Gaze != state.GazeTracking:
 		a.steamGazeBanner(c, t, snap)
 	case snap.Gaze == state.GazeMissing || snap.Gaze == state.GazeStale:
@@ -95,7 +96,7 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 			}
 		}
 		actions(c, func() {
-			outlinedButton(c, "インストールを開く").OnClick(func() { a.show(pageInstall) })
+			outlinedButton(c, "パッチを開く").OnClick(func() { a.show(pageInstall) })
 		})
 	})
 
@@ -117,19 +118,21 @@ func (a *App) statusPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 			}
 			meta(c, t, "設定ファイル: "+a.opt.QVFRPath)
 			actions(c, func() {
-				outlinedButton(c, "Quad View 設定を開く").OnClick(func() { a.show(pageQVFR) })
+				outlinedButton(c, "DFR 設定を開く").OnClick(func() { a.show(pageDFR) })
 			})
 		})
 	}
 
-	card(c, t, iconTune, "現在の DFR 設定", "", func() {
-		d := a.opt.DFR
-		meta(c, t, fmt.Sprintf("フル解像度 %.0f%%  /  2×2 まで %.0f%%  /  外周 %s", d.FullArea, d.MidArea, coarseLabel(d.Coarse)))
-		meta(c, t, "設定ファイル: "+a.opt.ConfigPath)
-		actions(c, func() {
-			outlinedButton(c, "DFR 設定を開く").OnClick(func() { a.show(pageDFR) })
+	if !a.opt.QuadView() {
+		card(c, t, iconTune, "現在の DFR 設定", "", func() {
+			d := a.opt.DFR
+			meta(c, t, fmt.Sprintf("フル解像度 %.0f%%  /  2×2 まで %.0f%%  /  外周 %s", d.FullArea, d.MidArea, coarseLabel(d.Coarse)))
+			meta(c, t, "設定ファイル: "+a.opt.ConfigPath)
+			actions(c, func() {
+				outlinedButton(c, "DFR 設定を開く").OnClick(func() { a.show(pageDFR) })
+			})
 		})
-	})
+	}
 
 	card(c, t, iconHeadset, "SteamVR", "", func() {
 		meta(c, t, "状態: "+vrText(snap))
@@ -167,58 +170,57 @@ func (a *App) bridgeButtons(c *ui.Context) {
 	})
 }
 
-// installPage puts the patched DXVK in a Proton and takes it out again.
+// installPage patches a Proton with the patched DXVK and takes it out again.
 func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 	a.header(c, t, func() {
 		outlinedButton(c, "再スキャン").Icon(iconRefresh).Disabled(a.scanning).OnClick(a.scan)
 	})
 
 	quad := a.opt.QuadView()
-	folder, draft, saved := "dist/dxvk", &a.dllSource, &a.opt.DLLSource
-	if quad {
-		folder, draft, saved = "dist/dxvk-qvfr", &a.dllSourceQVFR, &a.opt.DLLSourceQVFR
-	}
+	manual := a.opt.PatchSource == options.PatchManual
 
 	switch {
-	case a.srcErr != "":
+	case a.srcErr != "" && manual:
 		banner(c, t, bannerWarning, "パッチ版 DXVK が見つかりません",
-			"ビルドした "+folder+" フォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
+			"d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip を下で指定してください。("+a.srcErr+")")
+	case a.srcErr != "":
+		banner(c, t, bannerWarning, "埋め込まれたパッチを使えません",
+			a.srcErr+"。下で「手動で選ぶ」に切り替えて、DLL の場所を指定してください。")
+	case quad && a.srcVariant == proton.VariantVRS:
+		banner(c, t, bannerWarning, "この DLL は Quad View に対応していません",
+			"DFR 設定の方式が Quad View になっています。VRS + Quad View のビルドを指定するか、「埋め込み」に切り替えてください。")
 	case a.scanned && len(a.protons) == 0:
 		banner(c, t, bannerWarning, "Proton が見つかりません", "Steam で Proton を入れるか、下で Proton のフォルダを指定してください。")
 	default:
-		banner(c, t, bannerInfo, "Proton の DXVK を置き換えます",
-			"d3d11.dll と dxgi.dll をパッチ版に置き換え、元のファイルは同じ場所に保管します。Proton を更新すると元に戻るので、そのときは入れ直してください。")
+		banner(c, t, bannerInfo, "Proton の DXVK にパッチを当てます",
+			"d3d11.dll と dxgi.dll をパッチ版に置き換え、元のファイルは同じ場所に保管します。Proton を更新すると元に戻るので、そのときは当て直してください。")
 	}
 
-	card(c, t, iconEngine, "ビルドの種類", "どちらのパッチ版を入れるかを選びます。起動オプションもこの種類に合わせて変わります。", func() {
-		before := a.variantIdx
-		segmented(c, t, &a.variantIdx, "VRS", "VRS + Quad View (実験版)")
-		if a.variantIdx != before {
-			a.opt.Variant = variants[a.variantIdx]
+	card(c, t, iconFolder, "パッチ版 DXVK", "Proton に当てる d3d11.dll と dxgi.dll です。", func() {
+		before := a.patchIdx
+		segmented(c, t, &a.patchIdx, "埋め込み", "手動で選ぶ")
+		if a.patchIdx != before {
+			a.opt.PatchSource = patchSources[a.patchIdx]
 			a.apply(c)
 			a.scan()
 		}
-		if quad {
-			meta(c, t, "Quad View は、片目を「粗い全体」と「視線まわりの細かい部分」に分けて描く実験的な方式です。場面によっては通常より遅くなります。VRS だけを使うこともできます。")
+		if !manual {
+			meta(c, t, "マネージャーに入っているパッチを使います。DFR 設定の方式に合わせて選ばれます (いまは "+variantLabel(a.opt.Variant)+")。")
 		} else {
-			meta(c, t, "視線から離れた部分のシェーディングレートを下げます。通常はこちらを使います。")
-		}
-	})
-
-	card(c, t, iconFolder, "パッチ版 DXVK ("+variantLabel(a.opt.Variant)+")", "d3d11.dll と dxgi.dll が入ったフォルダ、またはリリースの zip です。", func() {
-		a.pathField(c.Key(a.opt.Variant), t, draft, "DLL の場所", PickFolder)
-		if a.srcDir != "" {
-			meta(c, t, "使用中: "+a.srcDir)
-		}
-		actions(c, func() {
-			tonalButton(c, "適用").Disabled(*draft == *saved).OnClick(func() {
-				*saved = strings.TrimSpace(*draft)
-				*draft = *saved
-				a.apply(c)
-				a.scan()
+			a.pathField(c, t, &a.dllSource, "DLL の場所", PickFolder)
+			actions(c, func() {
+				tonalButton(c, "適用").Disabled(a.dllSource == a.opt.DLLSource).OnClick(func() {
+					a.opt.DLLSource = strings.TrimSpace(a.dllSource)
+					a.dllSource = a.opt.DLLSource
+					a.apply(c)
+					a.scan()
+				})
+				textButton(c, "zip を選ぶ…").Disabled(a.picking).OnClick(func() { a.pick(PickFile, &a.dllSource) })
 			})
-			textButton(c, "zip を選ぶ…").Disabled(a.picking).OnClick(func() { a.pick(PickFile, draft) })
-		})
+		}
+		if a.srcDir != "" {
+			meta(c, t, "使用中: "+variantLabel(a.srcVariant)+"  "+a.srcDir)
+		}
 	})
 
 	for _, p := range a.protons {
@@ -233,14 +235,7 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 	})
 
 	card(c, t, iconCopy, "VRChat の起動オプション",
-		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。値はいまの DFR 設定で、起動後は設定ファイルの値が優先されます。ビルドの種類を変えたら貼り直してください。", func() {
-			if quad {
-				settingRow(c, t, "VRS も併用する", "Quad View に加えて、シェーディングレートの切り替えも有効にします。", func() {
-					if toggle(c, t, &a.opt.QVFRWithVRS) {
-						a.apply(c)
-					}
-				})
-			}
+		"Steam の VRChat のプロパティ → 起動オプションに貼り付けます。DFR 設定の方式 ("+variantLabel(a.opt.Variant)+") に合わせた内容です。方式を変えたら貼り直してください。", func() {
 			mono(c, t, a.launchOptions())
 			actions(c, func() {
 				tonalButton(c, "コピー").Icon(iconCopy).OnClick(func() {
@@ -260,20 +255,20 @@ func (a *App) installPage(c *ui.Context, t *theme.Theme) {
 // protonCard is one Proton: what its DXVK is, and what can be done to it.
 func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 	st := p.status
-	state := "未インストール (Proton 標準の DXVK)"
+	state := "パッチなし (Proton 標準の DXVK)"
 	switch {
 	case st.Err != "":
 		state = "確認できません: " + st.Err
 	case st.Patched && st.Current:
-		state = "パッチ版をインストール済み (最新)"
-	case st.Patched && st.Variant != a.opt.Variant:
-		state = "パッチ版をインストール済み (" + variantLabel(st.Variant) + "。選択中の種類とは別です)"
+		state = "パッチ済み (" + variantLabel(st.Variant) + "、最新)"
+	case st.Patched && a.srcVariant != "" && st.Variant != a.srcVariant:
+		state = "パッチ済み (" + variantLabel(st.Variant) + "。いまの方式のパッチとは別です)"
 	case st.Patched && a.srcDir != "":
-		state = "パッチ版をインストール済み (指定した DLL とは別のビルド)"
+		state = "パッチ済み (" + variantLabel(st.Variant) + "。使用中の DLL とは別のビルド)"
 	case st.Patched:
-		state = "パッチ版をインストール済み"
+		state = "パッチ済み (" + variantLabel(st.Variant) + ")"
 	case st.Backup:
-		state = "未インストール (Proton の更新で元に戻りました)"
+		state = "パッチなし (Proton の更新で元に戻りました)"
 	}
 	card(c, t, iconEngine, p.Name, "", func() {
 		meta(c, t, p.Dir)
@@ -287,25 +282,32 @@ func (a *App) protonCard(c *ui.Context, t *theme.Theme, p found) {
 		busy := a.working != ""
 		actions(c, func() {
 			if a.working == p.Target {
-				meta(c, t, "変更しています…")
+				meta(c, t, "処理しています… (コピーには時間がかかることがあります)")
 				return
 			}
-			label := "インストール"
+			label := "パッチを当てる"
 			if st.Patched {
-				label = "入れ直す"
+				label = "当て直す"
 				if !st.Current && a.srcDir != "" {
 					label = "更新"
 				}
-				if st.Variant != a.opt.Variant {
-					label = "入れ替え"
+				if a.srcVariant != "" && st.Variant != a.srcVariant {
+					label = "入れ替える"
 				}
 			}
 			src := a.srcDir
 			install := filledButton(c, label).Icon(iconDownload).Disabled(busy || src == "" || (st.Patched && st.Current))
-			install.Element.Label(p.Name + " に" + label)
+			install.Element.Label(p.Name + ": " + label)
 			install.OnClick(func() {
-				a.change(c, p.Install, " に入れました", func() error { return p.Install.Install(src) })
+				a.change(c, p.Install, " にパッチを当てました", func() error { return p.Install.Install(src) })
 			})
+			// A Proton already made for this is patched in place.
+			if !strings.HasSuffix(p.Name, proton.CloneSuffix) {
+				dup := tonalButton(c, "コピーしてパッチ").Icon(iconCopy).Disabled(busy || src == "")
+				dup.Element.Label(p.Name + ": コピーしてパッチ")
+				mayu.Tooltip(c, dup.Element, "この Proton は変えずに、"+proton.CloneName(p.Name)+" という名前のコピーを作ってパッチを当てます。")
+				dup.OnClick(func() { a.clone(c, p.Install, src) })
+			}
 			if st.Patched && st.Backup {
 				undo := outlinedButton(c, "元に戻す").Icon(iconUndo).Disabled(busy)
 				undo.Element.Label(p.Name + " を元に戻す")
@@ -337,16 +339,50 @@ func coarseLabel(v string) string {
 	return "レートコード " + v
 }
 
-// dfrPage sets what DXVK follows while the game runs.
+// modeCard chooses how the game draws: which decides the build of DXVK that
+// is patched in and the launch options.
+func (a *App) modeCard(c *ui.Context, t *theme.Theme) {
+	card(c, t, iconEngine, "方式", "視線に合わせて描画を軽くする方法です。", func() {
+		before := a.variantIdx
+		segmented(c, t, &a.variantIdx, "VRS", "Quad View (実験的)")
+		if a.variantIdx != before {
+			a.opt.Variant = variants[a.variantIdx]
+			a.apply(c)
+			a.scan()
+		}
+		if a.opt.QuadView() {
+			meta(c, t, "片目を「粗い全体」と「視線まわりの細かい部分」の 2 枚に分けて描きます。実験的で、場面によっては通常より遅くなります。")
+		} else {
+			meta(c, t, "視線から離れた部分のシェーディングレートを下げます。通常はこちらを使います。")
+		}
+		meta(c, t, "方式を変えたら、「パッチ」で Proton に当て直し、起動オプションを貼り直してから VRChat を起動し直してください。")
+		actions(c, func() {
+			outlinedButton(c, "パッチを開く").OnClick(func() { a.show(pageInstall) })
+		})
+	})
+}
+
+// dfrPage sets how the game draws and what DXVK follows while it runs.
 func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	d := &a.opt.DFR
 	a.header(c, t, func() {
 		outlinedButton(c, "初期値に戻す").OnClick(func() {
-			*d = dfrconfig.New()
-			a.loadDFR()
+			// Of the way chosen: the other's settings are not on the page.
+			if a.opt.QuadView() {
+				a.opt.QVFR = qvfrconfig.New()
+				a.loadQVFR()
+			} else {
+				*d = dfrconfig.New()
+				a.loadDFR()
+			}
 			a.apply(c)
 		})
 	})
+
+	if a.opt.QuadView() {
+		a.qvfrCards(c, t, snap)
+		return
+	}
 
 	if snap.ConfigErr != "" {
 		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.ConfigErr)
@@ -354,6 +390,8 @@ func (a *App) dfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		banner(c, t, bannerInfo, "変更はすぐゲームに反映されます",
 			"起動中の VRChat はすぐに新しい値を読み込みます。再起動は要りません。SteamVR のダッシュボードからも変更できます。")
 	}
+
+	a.modeCard(c, t)
 
 	card(c, t, iconTune, "解像度の範囲", "片目の画像に対する割合です。視線を中心に、内側ほど細かく描きます。", func() {
 		a.slider(c, &a.fullArea, 5, 100, "フル解像度の範囲", "%.0f %%", func() {
@@ -443,16 +481,10 @@ var sampleOptions = []mayu.SelectOption[int]{
 	{Value: 8, Label: "8×"},
 }
 
-// qvfrPage sets what the quad-view build follows while the game runs.
-func (a *App) qvfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
+// qvfrCards are the DFR page for quad views: what the quad-view build
+// follows while the game runs.
+func (a *App) qvfrCards(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 	q := &a.opt.QVFR
-	a.header(c, t, func() {
-		outlinedButton(c, "初期値に戻す").OnClick(func() {
-			*q = qvfrconfig.New()
-			a.loadQVFR()
-			a.apply(c)
-		})
-	})
 
 	if snap.QVFRErr != "" {
 		banner(c, t, bannerError, "設定ファイルを書き込めませんでした", snap.QVFRErr)
@@ -460,6 +492,8 @@ func (a *App) qvfrPage(c *ui.Context, t *theme.Theme, snap state.Snapshot) {
 		banner(c, t, bannerWarning, "実験的な機能です",
 			"変更は 1 秒以内に起動中の VRChat へ反映されます。場面によっては通常より遅くなるので、オンとオフでフレームレートを比べてください。")
 	}
+
+	a.modeCard(c, t)
 
 	card(c, t, iconQuad, "Quad View", "片目を「粗い全体」と「視線まわりの細かい部分」の 2 枚に分けて描き、あとで 1 枚に合成します。", func() {
 		settingRow(c, t, "Quad View で描画する", "オフにすると、ゲームを起動したまま通常の描画に戻ります。", func() {
