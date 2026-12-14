@@ -79,6 +79,18 @@ OpenXR ランタイムのマニフェストを指定してください。
 閉じても動かし続けるにはトレイ (`libayatana-appindicator`) が要ります。全体の中での
 位置づけは [マネージャーの設計](docs/manager.md) を見てください。
 
+## 実験版: Quad View
+
+パッチ済み DXVK には 2 つ目のビルド (`dxvk-gaze-vrs-qvfr.zip`、または
+`dist/dxvk-qvfr`) があります。片目を「粗い全体」と「視線まわりの細かい部分」の
+2 枚に分けて描く Quad View を加えたもので、
+[ReinaS-64892/dxvk](https://github.com/ReinaS-64892/dxvk/tree/qv-dfr) の
+`qv-dfr` ブランチを取り込んでいます。`DXVK_QVFR=1` を付けない限り働きません。
+作者の計測では通常の描画より遅く、このリポジトリからはヘッドセットでの確認を
+していません。ふだんは上の VRS のビルドを使ってください。試す場合は
+[Quad View](docs/qvfr.md) を見てください。マネージャーはどちらのビルドも入れられ、
+設定のページもあります。
+
 ## SteamVR (Steam Link)
 
 SteamVR がランタイムのときは、ブリッジを動かす必要がありません。マネージャーが
@@ -248,6 +260,10 @@ bash scripts/build-openxr-bridge.sh # dist/gaze/openxr-gaze-bridge
 bash scripts/test-gaze-bridge.sh    # 投影、IPC、マップ生成、模擬 OpenXR のテスト
 ```
 
+`setup-dev.sh --qvfr` と `build-dxvk.sh --qvfr` は、実験版の
+[Quad View のビルド](docs/qvfr.md) を `.work/dxvk-qvfr` から `dist/dxvk-qvfr` に
+作ります。VRS のビルドには触りません。
+
 `DXVK_SOURCE_DIR`、`DXVK_OUTPUT_DIR`、`DXVK_BUILD_JOBS` で、DXVK のソースの場所、
 出力先、並列ジョブ数 (既定 4) を変えられます。`CXX` と `GAZE_OUTPUT_DIR` は
 ブリッジのコンパイラーと出力先を変えます。
@@ -262,7 +278,7 @@ bash scripts/test-gaze-bridge.sh    # 投影、IPC、マップ生成、模擬 Op
 過去の道具として残してあるだけで、このビルドにも今のデータの経路にも入っていません。
 
 プロトコルと失敗時の動作は [architecture](docs/architecture.md)、GUI は
-[manager](docs/manager.md)、OpenVR や既存セッションを使う別の経路と、その未解決の
+[manager](docs/manager.md)、実験版の 2 つ目のビルドは [Quad View](docs/qvfr.md)、OpenVR や既存セッションを使う別の経路と、その未解決の
 課題は [調査記録](docs/eye-tracking-investigation.md) を見てください。
 
 ## 構成
@@ -299,7 +315,8 @@ bash scripts/test-gaze-bridge.sh    # 投影、IPC、マップ生成、模擬 Op
   うまくいった値にすぎません。
 - リビジョン: DXVK `0cfe0898`、WiVRn `v26.9` / `bbc6e4c` (`versions.env` を参照)。
   DXVK のパッチは親の blob のハッシュを記録しているので、DXVK の ref は正確に
-  一致していなければなりません。
+  一致していなければなりません。Quad View のビルドだけは DXVK `cf0a0d90` から
+  作ります。
 
 ## 値を大げさにして視線ドットを出したデモ
 [Google ドライブのリンク](https://drive.google.com/file/d/1OabrqSbzjEp96AFs6StbJrUAcHWSyMiQ/view?usp=sharing)

@@ -30,6 +30,12 @@
   タブとして出します。SteamVR のレーザーで操作します。マネージャーは SteamVR が
   起動するとつながり、自分から起動することはありません。
 - **起動オプション** – VRChat の起動オプションに入れる行を、コピーできる形で出します。
+- **Quad View (実験版)** – インストールのページで、VRS のビルドと、Quad View でも
+  描ける実験版のビルド (`dist/dxvk-qvfr`) のどちらを入れるかを選べます。Proton に
+  どちらが入っているかを示し、入れ替えもできます。実験版を選ぶと設定のページが増え、
+  2 枚の解像度、細かく描く範囲、対象にするゲームの描画先を変えられます。値は
+  `/dev/shm/vrchat_qvfr_control` に書かれ、実行中のゲームは 1 秒以内に読み直します。
+  くわしくは [Quad View](../docs/qvfr.md) を見てください。
 
 ウィンドウを閉じてもマネージャーは通知領域に残るので、ブリッジとダッシュボードの
 パネルは動き続けます。
@@ -60,6 +66,7 @@ go test ./...
 | `internal/overlay` | ダッシュボードのパネルと、SteamVR のセッションのループ |
 | `pkg/proton` | Proton の探索、パッチ済み DXVK の判定、インストールと復元 |
 | `pkg/dfrconfig` | 実行中の設定ファイルと起動オプション |
+| `pkg/qvfrconfig` | 実験版の Quad View のビルドが読む設定ファイル |
 | `pkg/gazeshm` | 共有の視線ファイル (`shared/gaze_shm.h`) の読み取り |
 | `pkg/bridge` | `openxr-gaze-bridge` の実行 |
 | `pkg/openvr` | `github.com/SayukiDev/openvr-go` を包む OpenVR のラッパー |

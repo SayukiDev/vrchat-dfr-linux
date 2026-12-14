@@ -33,6 +33,13 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   dashboard, worked with SteamVR's laser. The manager connects when SteamVR is
   up and never starts it.
 - **Launch options** – the line for VRChat's launch options, to copy.
+- **Quad views (experimental)** – the install page chooses between the VRS
+  build and the experimental build that can also draw in quad views
+  (`dist/dxvk-qvfr`), tells which of the two a Proton holds, and changes one
+  for the other. With the second chosen, a page sets the resolution of the
+  two views, the size of the sharp one and the image of the game they are
+  used for, written to `/dev/shm/vrchat_qvfr_control`, which a running game
+  reads again within a second. See [quad views](../docs/qvfr.md).
 
 Closing the window leaves the manager in the notification area, so the bridge
 and the dashboard panel keep running.
@@ -63,6 +70,7 @@ Screenshots of every page are written by the tests with
 | `internal/overlay` | The dashboard panel and its SteamVR session loop |
 | `pkg/proton` | Proton discovery, patched-DXVK detection, install and restore |
 | `pkg/dfrconfig` | The live settings file and the launch options |
+| `pkg/qvfrconfig` | The control file of the experimental quad-view build |
 | `pkg/gazeshm` | Reader of the shared gaze file (`shared/gaze_shm.h`) |
 | `pkg/bridge` | Runs `openxr-gaze-bridge` |
 | `pkg/openvr` | OpenVR wrapper over `github.com/SayukiDev/openvr-go` |

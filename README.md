@@ -82,6 +82,17 @@ Releases also carry it prebuilt as `dfr-manager-linux-x86_64.zip`. It needs
 (`libayatana-appindicator`) to keep running with its window closed. See
 [the manager's architecture](docs/manager.md) for how it fits in.
 
+## Experimental: quad views
+
+A second build of the patched DXVK, `dxvk-gaze-vrs-qvfr.zip` or
+`dist/dxvk-qvfr`, can also draw each eye as a small whole image and a sharp
+one around the gaze (quad views), from the `qv-dfr` branch of
+[ReinaS-64892/dxvk](https://github.com/ReinaS-64892/dxvk/tree/qv-dfr). It is
+off unless `DXVK_QVFR=1` is set, was measured slower than normal drawing by
+its author, and has not been tried in a headset from this repository. The VRS
+build above is the one to use; see [quad views](docs/qvfr.md) to try the
+other. The manager installs either and has a page for its settings.
+
 ## SteamVR (Steam Link)
 
 With SteamVR as the runtime there is no bridge to run: the manager reads the
@@ -254,6 +265,10 @@ bash scripts/build-openxr-bridge.sh # dist/gaze/openxr-gaze-bridge
 bash scripts/test-gaze-bridge.sh    # projection, IPC, map worker and simulated OpenXR tests
 ```
 
+`setup-dev.sh --qvfr` and `build-dxvk.sh --qvfr` make the experimental
+[quad-view build](docs/qvfr.md) instead, from `.work/dxvk-qvfr` to
+`dist/dxvk-qvfr`; the VRS build is not touched by them.
+
 `DXVK_SOURCE_DIR`, `DXVK_OUTPUT_DIR` and `DXVK_BUILD_JOBS` override the DXVK
 source path, output path and parallel job count (default 4). `CXX` and
 `GAZE_OUTPUT_DIR` override the bridge compiler and output directory.
@@ -270,6 +285,7 @@ not part of this build or the current data path.
 
 See [architecture](docs/architecture.md) for the protocol and failure behavior,
 [manager](docs/manager.md) for the GUI,
+[quad views](docs/qvfr.md) for the experimental second build,
 and [the investigation](docs/eye-tracking-investigation.md) for the alternative
 OpenVR / existing-session route and its unresolved integration questions.
 
@@ -308,7 +324,8 @@ OpenVR / existing-session route and its unresolved integration questions.
   values that worked for this test.
 - Revisions: DXVK `0cfe0898`, WiVRn `v26.9` / `bbc6e4c` (see
   `versions.env`). The DXVK patch records its parent blob hashes, so the
-  DXVK ref must match exactly.
+  DXVK ref must match exactly. The quad-view build is made from DXVK
+  `cf0a0d90` instead.
 
 ## Demo with overexadurated values and gaze dot enabled
 [Google drive link](https://drive.google.com/file/d/1OabrqSbzjEp96AFs6StbJrUAcHWSyMiQ/view?usp=sharing)

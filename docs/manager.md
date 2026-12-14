@@ -9,6 +9,8 @@ the **bridge process**.
 
     DFR Manager
       |-- pkg/proton     --> <Proton>/files/lib/wine/dxvk/x86_64-windows/{d3d11,dxgi}.dll
+      |-- pkg/qvfrconfig --> /dev/shm/vrchat_qvfr_control (quad-view build only; DXVK reads
+      |                                                    it again every quarter second)
       |-- pkg/dfrconfig  --> /dev/shm/vrchat_dfr_config   (reloaded by DXVK when the settings
       |                                                    revision in the gaze file moves)
       |-- pkg/bridge     --> openxr-gaze-bridge (child process)
@@ -41,6 +43,33 @@ For a Proton the user cannot write to, the manager runs its own executable
 through `pkexec` with `-dxvk-helper install SRC TARGET` or `restore TARGET`.
 That mode does one operation and exits before any window or SteamVR code.
 Package-managed Protons are overwritten by their next update.
+
+## The two builds
+
+There are two builds of the patched DXVK: the VRS one, and the experimental
+one that can also draw in [quad views](qvfr.md). Both hold the `GazeVRS: `
+marker; the second holds `QVFR rendering enabled` as well, in a log message
+of its own, and that is how one is told from the other, in a Proton and in
+the folder or archive given as the source.
+
+The build chosen on the install page is a setting (`variant`), and each build
+has a source of its own (`dll_source`, `dll_source_qvfr`), so going from one
+to the other and back needs no path typed again. A source that is the other
+build than the one chosen is refused. A Proton holding the other build says
+so, and installing replaces it: the originals kept in `.dfr-backup/` are
+Proton's own, whichever patched build went over them.
+
+The launch options follow the build: `DXVK_QVFR=1` (and
+`DXVK_QVFR_CONTROL_FILE` for a control file elsewhere) for the quad-view
+build, with the options of the VRS build after it when both are wanted.
+
+While the quad-view build is chosen, the manager writes its control file from
+the settings, at startup and on every change, by rename. DXVK takes that file
+whole or not at all and falls back to its own default for a key left out, so
+all the keys the manager owns are written every time, normalised first: a
+value out of range would have DXVK refuse the rest too. Nothing tells DXVK to
+read it; it does every quarter second. The settings are those of the page
+only; the SteamVR dashboard panel does not show them.
 
 ## Live settings
 
@@ -125,8 +154,9 @@ shown in the window. Seed color and dark/light follow the window.
 
 `go test ./...` in `manager/` covers install, update, restore, a Proton update
 in between, refusals (unpatched source, foreign target, missing backup), zip
-sources, the settings file round trip and launch options, every page of the
-window, the panel's keys, the gaze file writer against the reader and the
+sources, telling the two builds apart and changing one for the other, the
+settings file round trip and launch options, the quad views' control file,
+every page of the window, the panel's keys, the gaze file writer against the reader and the
 mapping of foveation centers. `GUI_SNAPSHOT_DIR=<dir>` writes a PNG per page.
 
 The dashboard panel and gaze from SteamVR have been used on SteamVR for Linux
