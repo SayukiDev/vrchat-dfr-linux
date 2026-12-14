@@ -86,21 +86,33 @@ marker; the second holds `QVFR rendering enabled` as well, in a log message
 of its own, and that is how one is told from the other, in a Proton and in
 the folder or archive given as the source.
 
-Which way the game draws is chosen on the DFR settings page and kept as a
-setting (`variant`). It is chosen there and not live because VRS is turned on
-by `DXVK_GAZE_VRS=1`, which DXVK reads once at startup: changing the way
-means new launch options and a restart of the game in any case. The patch
+Which way the game draws is chosen on the DFR settings page, or with the two
+keys at the top of the SteamVR dashboard panel, and kept as a setting
+(`variant`). Each way is turned on by a variable DXVK reads once at startup
+(`DXVK_GAZE_VRS=1`, `DXVK_QVFR=1`), so a game changes over as it runs only if
+it was started with both, which the launch options made with quad views
+chosen do. The files the game reads then say which way draws: with VRS
+chosen the quad views' control file says `enabled=off`, and with quad views
+chosen the VRS settings file has the full-rate area take in the whole image,
+with the frame, the dot and the idle rate off, so no shading rate is lowered.
+The settings kept are not touched by this. A game started with the options
+of VRS alone has no quad views to change over to: there the choice of quad
+views only leaves VRS resting until the game is started again with the new
+options. The patch
 does not follow this choice: there may be more patches than ways of drawing.
 With quad views chosen and Protons patched but none with a patch that can
 draw them, both pages say so. Patching over another patch replaces it: the
 originals kept in `.dfr-backup/` are Proton's own, whichever patch went over
 them.
 
-The launch options follow the choice: those of VRS, or `DXVK_QVFR=1` (and
-`DXVK_QVFR_CONTROL_FILE` for a control file elsewhere) for quad views.
+The launch options follow the choice: those of VRS, and for quad views the
+same with `DXVK_QVFR=1` (and `DXVK_QVFR_CONTROL_FILE` for a control file
+elsewhere) added. `DXVK_QVFR=1` is left out of the options of VRS because it
+has a cost of its own: DXVK's shader cache is not used with it.
 
-While quad views are chosen, the manager writes its control file from
-the settings, at startup and on every change, by rename. DXVK takes that file
+The manager writes the quad views' control file from
+the settings, at startup and on every change, by rename, whichever way is
+chosen. DXVK takes that file
 whole or not at all and falls back to its own default for a key left out, so
 all the keys the manager owns are written every time, normalised first: a
 value out of range would have DXVK refuse the rest too. Nothing tells DXVK to

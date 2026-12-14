@@ -52,9 +52,12 @@ Then put this in VRChat's launch options:
 
     DXVK_QVFR=1 %command%
 
-The gaze VRS of the same build is turned on as before, by adding the options
-of the VRS build (`DXVK_GAZE_VRS=1 …`) by hand; the manager's launch options
-are for one way or the other. While DXVK draws into the quad views' own
+The gaze VRS of the same build is turned on as before, by the options of the
+VRS build (`DXVK_GAZE_VRS=1 …`). The manager's launch options for quad views
+hold both, so that the way can be changed while the game runs, from the
+window or the SteamVR dashboard panel: the manager has the way not chosen
+rest through the file it reads (`enabled=off` for the quad views, a full-rate
+area of the whole image for VRS). While DXVK draws into the quad views' own
 images, no shading rate image is attached.
 
 Everything else is read from a **control file**, `/dev/shm/vrchat_qvfr_control`

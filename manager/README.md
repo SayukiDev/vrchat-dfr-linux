@@ -36,12 +36,14 @@ Go with [MyGo](https://github.com/egoist/mygo) and
   one who sleeps.
 - **SteamVR dashboard panel** – the same live settings as a tab of the SteamVR
   dashboard, worked with SteamVR's laser: those of VRS, or those of the quad
-  views while they are the way chosen. The manager connects when SteamVR is
-  up and never starts it.
+  views while they are the way chosen. Two keys at its top change the way.
+  The manager connects when SteamVR is up and never starts it.
 - **Launch options** – the line for VRChat's launch options, to copy.
 - **Quad views (experimental)** – the DFR settings page chooses between VRS
-  and drawing in quad views. The choice decides the launch options, so after
-  changing it, paste them again and restart the game. Quad views need the
+  and drawing in quad views. The launch options made with quad views chosen
+  turn both ways on, so a game started with them changes over as it runs,
+  from the window or the dashboard panel; a game started with the options of
+  VRS has to be restarted with the new ones. Quad views need the
   "VRS + Quad View" patch in the Proton; the manager says so when no
   patched Proton holds it. With quad views
   chosen, the page sets the resolution of the two views, the size of the
