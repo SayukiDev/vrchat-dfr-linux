@@ -132,10 +132,9 @@ jobs:
 
   manager:
     name: Build and test DFR Manager
+    # The patched DLLs of both builds are built into the manager.
+    needs: dxvk
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: manager
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -143,15 +142,27 @@ jobs:
           go-version-file: manager/go.mod
           cache-dependency-path: manager/go.sum
       - name: Test
+        working-directory: manager
         run: go test ./...
-      - name: Build
-        env:
-          # No cgo: the binary runs on any x86-64 Linux, whatever its libc.
-          CGO_ENABLED: '0'
+      - name: Install the tool that strips the DLLs
         run: |
-          mkdir -p ../dist/manager
-          go build -trimpath -ldflags "-s -w" -o ../dist/manager/dfr-manager .
-          cp README.md ../dist/manager/
+          sudo apt-get update
+          sudo apt-get install -y binutils-mingw-w64-x86-64
+      - name: Download DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs
+          path: dist/dxvk
+      - name: Download quad-view DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs-qvfr
+          path: dist/dxvk-qvfr
+      - name: Build with the DLLs built in
+        run: |
+          bash scripts/build-manager.sh 2> >(tee build-manager.err >&2)
+          # A release whose manager holds no patch is not what is promised.
+          ! grep -q '^warning:' build-manager.err
       - uses: actions/upload-artifact@v4
         with:
           name: dfr-manager-linux-x86_64
@@ -220,7 +231,7 @@ jobs:
             - DXVK base: `${{ needs.dxvk.outputs.ref_vrs }}`
             - `dxvk-gaze-vrs-qvfr.zip` is an experimental build that can also draw in quad views (DXVK base `${{ needs.dxvk.outputs.ref_qvfr }}`). It may be slower than the VRS build; use `dxvk-gaze-vrs.zip` unless you want to try it.
             - Gaze: native Linux OpenXR headless bridge (no WiVRn export patch required)
-            - DFR Manager: GUI to install the DLLs, run the bridge and change the settings while the game runs (AGPL-3.0-only)
+            - DFR Manager: GUI to patch a Proton, run the bridge and change the settings while the game runs (AGPL-3.0-only). Both DXVK builds are built into it, so the zips above are only needed to patch by hand.
 
             See README for install and VRChat launch configuration.
           files: |
