@@ -168,14 +168,65 @@ jobs:
           name: dfr-manager-linux-x86_64
           path: dist/manager/
 
+  arch:
+    name: Build the Arch Linux package of DFR Manager
+    # The same manager, with the DLLs of both builds built in.
+    needs: dxvk
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The depends and makedepends of packaging/arch/PKGBUILD: the user
+      # makepkg runs as cannot install them.
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            go mingw-w64-binutils gtk3 libayatana-appindicator libglvnd libx11
+      - uses: actions/checkout@v4
+      - name: Download DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs
+          path: dist/dxvk
+      - name: Download quad-view DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs-qvfr
+          path: dist/dxvk-qvfr
+      - name: Build package
+        env:
+          # A release's tag, or nothing: the version the PKGBUILD holds stays.
+          VERSION: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$VERSION" ]]; then
+            # No hyphens in a pkgver: v1.0-gaze-vrs is 1.0_gaze_vrs.
+            pkgver="${VERSION#v}"
+            pkgver="${pkgver//-/_}"
+            sed -i "s/^pkgver=.*/pkgver=${pkgver}/" packaging/arch/PKGBUILD
+          fi
+          # makepkg does not run as root.
+          useradd -m builder
+          chown -R builder: .
+          cd packaging/arch
+          runuser -u builder -- makepkg --noconfirm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfr-manager-arch
+          path: packaging/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
   release:
     name: Publish release
-    needs: [dxvk, gaze, manager]
+    needs: [dxvk, gaze, manager, arch]
     if: |
       always()
       && needs.dxvk.result == 'success'
       && needs.gaze.result == 'success'
       && needs.manager.result == 'success'
+      && needs.arch.result == 'success'
       && (github.event_name == 'push' || inputs.release_tag != '')
     runs-on: ubuntu-latest
     permissions:
@@ -208,6 +259,12 @@ jobs:
           name: dfr-manager-linux-x86_64
           path: release/dfr-manager
 
+      - name: Download Arch package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dfr-manager-arch
+          path: release
+
       - name: Package
         run: |
           cd release
@@ -231,7 +288,7 @@ jobs:
             - DXVK base: `${{ needs.dxvk.outputs.ref_vrs }}`
             - `dxvk-gaze-vrs-qvfr.zip` is an experimental build that can also draw in quad views (DXVK base `${{ needs.dxvk.outputs.ref_qvfr }}`). It may be slower than the VRS build; use `dxvk-gaze-vrs.zip` unless you want to try it.
             - Gaze: native Linux OpenXR headless bridge (no WiVRn export patch required)
-            - DFR Manager: GUI to patch a Proton, run the bridge and change the settings while the game runs (AGPL-3.0-only). Both DXVK builds are built into it, so the zips above are only needed to patch by hand.
+            - DFR Manager: GUI to patch a Proton, run the bridge and change the settings while the game runs (AGPL-3.0-only). Both DXVK builds are built into it, so the zips above are only needed to patch by hand. `dfr-manager-*.pkg.tar.zst` is the same manager as an Arch Linux package (`sudo pacman -U`).
 
             See README for install and VRChat launch configuration.
           files: |
@@ -239,4 +296,5 @@ jobs:
             release/dxvk-gaze-vrs-qvfr.zip
             release/openxr-gaze-bridge-linux-x86_64.zip
             release/dfr-manager-linux-x86_64.zip
+            release/*.pkg.tar.zst
           fail_on_unmatched_files: false
