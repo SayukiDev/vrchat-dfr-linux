@@ -74,6 +74,17 @@ scripts/build-dxvk.sh && scripts/build-dxvk.sh --qvfr
 scripts/build-manager.sh
 ```
 
+Arch Linux では、同じマネージャーをパッケージにできます。作業ツリーと、
+`dist/dxvk`、`dist/dxvk-qvfr` の DLL から作ります。
+
+```bash
+cd packaging/arch && makepkg -si
+```
+
+コマンド `dfr-manager` と、アプリケーションメニューの項目が入ります。手元で作ると
+バージョンは PKGBUILD に置いてある値 (`0.0.0-1`) になります。リリースには、
+そのリリースのバージョンのパッケージが付きます。視線ブリッジは入りません。
+
 チェックアウトから動かすと、ビルド済みなら `dist/dxvk` と
 `dist/gaze/openxr-gaze-bridge` を、DLL を手動で選ぶときの最初の場所とブリッジとして
 使います。設定は

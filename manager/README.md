@@ -77,6 +77,18 @@ scripts/build-dxvk.sh && scripts/build-dxvk.sh --qvfr
 scripts/build-manager.sh
 ```
 
+On Arch Linux the same manager is made into a package, from the working tree
+and the DLLs in `dist/dxvk` and `dist/dxvk-qvfr`:
+
+```bash
+cd packaging/arch && makepkg -si
+```
+
+It installs the command `dfr-manager` with an entry in the application menu.
+Built by hand its version is the one kept in the PKGBUILD (`0.0.0-1`);
+releases carry the package with the release's version. The gaze bridge is
+not in it.
+
 Run from a checkout, it picks up `dist/dxvk` and `dist/gaze/openxr-gaze-bridge`
 as where choosing DLLs by hand starts and as the bridge once they are built. Settings are
 kept in `~/.config/DFR-Manager/settings.json`.
