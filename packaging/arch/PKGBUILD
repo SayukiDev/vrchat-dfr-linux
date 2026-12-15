@@ -1,0 +1,70 @@
+# Builds the working tree this file is in, not a release archive:
+#   cd packaging/arch && makepkg -si
+#
+# The manager carries the patched DXVK DLLs, which are cross-compiled for
+# Windows and so are not built here. They are taken from dist/dxvk and
+# dist/dxvk-qvfr of the tree: build them first (scripts/setup-dev.sh and
+# scripts/build-dxvk.sh, each also with --qvfr), or put a release's there.
+# The gaze bridge is not in the package: the manager reads gaze from SteamVR,
+# or runs a bridge built apart (scripts/build-openxr-bridge.sh).
+pkgname=dfr-manager
+pkgver=0.0.0
+pkgrel=1
+pkgdesc="Gaze-driven foveated rendering for VRChat on Linux: patches Proton's DXVK and tunes it while the game runs"
+arch=('x86_64')
+url="https://github.com/SayukiDev/vrchat-dfr-linux"
+# The manager is AGPL-3.0-only, the DXVK builds in it zlib.
+license=('AGPL-3.0-only' 'Zlib')
+depends=('gtk3' 'libayatana-appindicator' 'libglvnd' 'libx11' 'glibc')
+makedepends=('go' 'mingw-w64-binutils')
+optdepends=('steam: Proton, which is patched, and SteamVR, for the dashboard panel'
+            'polkit: patch a Proton installed system-wide')
+options=('!debug')
+
+_root="$(realpath "$startdir/../..")"
+
+prepare() {
+  local dir
+  for dir in dist/dxvk dist/dxvk-qvfr; do
+    if [[ ! -f "$_root/$dir/d3d11.dll" || ! -f "$_root/$dir/dxgi.dll" ]]; then
+      echo "No patched DXVK DLLs in $_root/$dir." >&2
+      echo "Build them first: scripts/setup-dev.sh and scripts/build-dxvk.sh, each once plain and once with --qvfr." >&2
+      return 1
+    fi
+  done
+  # Built in a copy: makepkg's own folders beside this file are not for the
+  # Go tools to walk, and the DXVK source trees are not needed.
+  rm -rf "$srcdir/source"
+  mkdir -p "$srcdir/source"
+  tar -C "$_root" --exclude=./.git --exclude=./.idea --exclude=./packaging \
+    --exclude=./.work --exclude=./build --exclude=./dist -cf - . |
+    tar -C "$srcdir/source" -xf -
+}
+
+build() {
+  cd "$srcdir/source"
+  export CGO_ENABLED=0
+  export GOPATH="$srcdir/gopath"
+  export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+  DXVK_VRS_DIR="$_root/dist/dxvk" DXVK_QVFR_DIR="$_root/dist/dxvk-qvfr" \
+    MANAGER_OUTPUT_DIR="$srcdir/out" bash scripts/build-manager.sh 2> >(tee "$srcdir/build-manager.err" >&2)
+  # A manager without its patches is not what the package is for.
+  ! grep -q '^warning:' "$srcdir/build-manager.err"
+}
+
+check() {
+  cd "$srcdir/source/manager"
+  export CGO_ENABLED=0
+  export GOPATH="$srcdir/gopath"
+  export GOFLAGS="-mod=readonly -modcacherw"
+  go test ./...
+}
+
+package() {
+  install -Dm755 "$srcdir/out/dfr-manager" "$pkgdir/usr/bin/dfr-manager"
+  install -Dm644 "$startdir/dfr-manager.desktop" "$pkgdir/usr/share/applications/dfr-manager.desktop"
+  install -Dm644 "$_root/manager/assets/appicon.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/dfr-manager.png"
+  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$_root/manager/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$_root/manager/README.ja.md" "$pkgdir/usr/share/doc/$pkgname/README.ja.md"
+}

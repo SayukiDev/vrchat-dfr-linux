@@ -25,6 +25,19 @@ var dlls = [2]string{"d3d11.dll", "dxgi.dll"}
 // other: it tells a patched Proton apart without knowing which build it got.
 var marker = []byte("GazeVRS: ")
 
+// qvfrMarker is in the d3d11.dll of the experimental build that also draws
+// in quad views, beside marker.
+var qvfrMarker = []byte("QVFR rendering enabled")
+
+// The builds of the patched DXVK.
+const (
+	// VariantVRS shades the edge of the image coarser.
+	VariantVRS = "vrs"
+	// VariantQVFR can also draw each eye as a small whole image and a
+	// sharp one around the gaze. It is experimental.
+	VariantQVFR = "qvfr"
+)
+
 // backupName is the folder, beside the DLLs, their originals are kept in.
 const backupName = ".dfr-backup"
 
@@ -51,6 +64,8 @@ type Status struct {
 	// Patched says its d3d11.dll is a gaze-VRS build, and Current that it
 	// is the very build of the source checked against.
 	Patched, Current bool
+	// Variant is which build it is, "" when it is not patched.
+	Variant string
 	// Backup says the originals are kept to put back.
 	Backup bool
 	Err    string
@@ -157,12 +172,24 @@ func Find() []Install {
 	return out
 }
 
-func patched(path string) (bool, error) {
+// variantOf is which patched build the d3d11.dll at path is, "" for none.
+func variantOf(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return bytes.Contains(data, marker), nil
+	switch {
+	case !bytes.Contains(data, marker):
+		return "", nil
+	case bytes.Contains(data, qvfrMarker):
+		return VariantQVFR, nil
+	}
+	return VariantVRS, nil
+}
+
+func patched(path string) (bool, error) {
+	v, err := variantOf(path)
+	return v != "", err
 }
 
 func sum(path string) ([32]byte, error) {
@@ -177,12 +204,13 @@ func sum(path string) ([32]byte, error) {
 // empty, is the folder of the build to compare against.
 func Check(target, srcDir string) Status {
 	var st Status
-	p, err := patched(filepath.Join(target, dlls[0]))
+	v, err := variantOf(filepath.Join(target, dlls[0]))
 	if err != nil {
 		st.Err = err.Error()
 		return st
 	}
-	st.Patched = p
+	p := v != ""
+	st.Patched, st.Variant = p, v
 	if _, err := os.Stat(filepath.Join(target, backupName, dlls[0])); err == nil {
 		st.Backup = true
 	}
@@ -205,6 +233,9 @@ var ErrNoSource = errors.New("d3d11.dll と dxgi.dll が見つかりません")
 // ErrNotPatched says the DLLs named are not a gaze-VRS build.
 var ErrNotPatched = errors.New("視線 VRS パッチ版の DXVK ではありません")
 
+// ErrVariant says the DLLs named are the other build than the one asked for.
+var ErrVariant = errors.New("選んだ種類とは別のビルドです")
+
 func hasDLLs(dir string) bool {
 	for _, name := range dlls {
 		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.IsDir() {
@@ -216,7 +247,8 @@ func hasDLLs(dir string) bool {
 
 // Source is the folder holding the patched DLLs that path names: path
 // itself, or, for a .zip, cacheDir after the two are unpacked into it.
-func Source(path, cacheDir string) (string, error) {
+// variant, if not empty, is the build they must be.
+func Source(path, cacheDir, variant string) (string, error) {
 	if path == "" {
 		return "", ErrNoSource
 	}
@@ -237,10 +269,13 @@ func Source(path, cacheDir string) (string, error) {
 	if !hasDLLs(dir) {
 		return "", ErrNoSource
 	}
-	if ok, err := patched(filepath.Join(dir, dlls[0])); err != nil {
+	switch v, err := variantOf(filepath.Join(dir, dlls[0])); {
+	case err != nil:
 		return "", err
-	} else if !ok {
+	case v == "":
 		return "", ErrNotPatched
+	case variant != "" && v != variant:
+		return "", ErrVariant
 	}
 	return dir, nil
 }
@@ -451,4 +486,137 @@ func (in Install) Uninstall() error {
 		return Restore(in.Target)
 	}
 	return elevated("restore", in.Target)
+}
+
+// CloneSuffix is added to a Proton's name for the copy that gets patched.
+const CloneSuffix = "-DFR"
+
+// ErrCloneExists says the copy asked for is already there.
+var ErrCloneExists = errors.New("同じ名前の Proton がすでにあります")
+
+// ErrNoSteam says no Steam was found to put a copy of a Proton in.
+var ErrNoSteam = errors.New("Steam のフォルダが見つかりません")
+
+// toolsDir is the user's folder of compatibility tools, of the first Steam
+// found.
+func toolsDir() (string, error) {
+	for _, root := range steamRoots() {
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
+			return filepath.Join(root, "compatibilitytools.d"), nil
+		}
+	}
+	return "", ErrNoSteam
+}
+
+// CloneName is the name the copy of the Proton named name gets.
+func CloneName(name string) string {
+	return strings.TrimSuffix(name, CloneSuffix) + CloneSuffix
+}
+
+// manifest is the compatibilitytool.vdf of a tool named name: what Steam
+// lists it by. A copy keeping its source's would be listed as the source.
+func manifest(name string) string {
+	q := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(name)
+	return `"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "` + q + `"
+    {
+      "install_path" "."
+      "display_name" "` + q + `"
+      "from_oslist"  "windows"
+      "to_oslist"    "linux"
+    }
+  }
+}
+`
+}
+
+// Clone copies the Proton to the user's compatibility tools under name and
+// puts the patched DLLs of srcDir in the copy, leaving the Proton itself as
+// it is. Steam lists the copy after it is started again.
+func (in Install) Clone(name, srcDir string) (Install, error) {
+	parent, err := toolsDir()
+	if err != nil {
+		return Install{}, err
+	}
+	return in.CloneTo(parent, name, srcDir)
+}
+
+// CloneTo is Clone with the folder of compatibility tools given.
+func (in Install) CloneTo(parent, name, srcDir string) (Install, error) {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return Install{}, fmt.Errorf("Proton の名前として使えません: %q", name)
+	}
+	// Refused before the long copy, not after it.
+	if !hasDLLs(srcDir) {
+		return Install{}, ErrNoSource
+	}
+	if ok, err := patched(filepath.Join(srcDir, dlls[0])); err != nil {
+		return Install{}, err
+	} else if !ok {
+		return Install{}, ErrNotPatched
+	}
+	dest := filepath.Join(parent, name)
+	if _, err := os.Lstat(dest); err == nil {
+		return Install{}, ErrCloneExists
+	}
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return Install{}, err
+	}
+	// Copied under another name first: Steam never sees half a Proton, and
+	// what a failure leaves is told apart.
+	tmp := filepath.Join(parent, "."+name+".partial")
+	if err := os.RemoveAll(tmp); err != nil {
+		return Install{}, err
+	}
+	defer os.RemoveAll(tmp)
+	// cp shares the data with the source where the file system can
+	// (btrfs, xfs), and keeps links and modes as they are.
+	out, err := exec.Command("cp", "-a", "--reflink=auto", "--", in.Dir, tmp).CombinedOutput()
+	if err != nil {
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return Install{}, errors.New(msg)
+		}
+		return Install{}, err
+	}
+	// A Proton of the system's packages is read-only to its owner too.
+	_ = os.Chmod(tmp, 0o755)
+	if err := replace(filepath.Join(tmp, "compatibilitytool.vdf"), []byte(manifest(name))); err != nil {
+		return Install{}, err
+	}
+	if err := os.Chmod(filepath.Join(tmp, "compatibilitytool.vdf"), 0o644); err != nil {
+		return Install{}, err
+	}
+	rel, err := filepath.Rel(in.Dir, in.Target)
+	if err != nil {
+		return Install{}, err
+	}
+	target := filepath.Join(tmp, rel)
+	for _, p := range []string{target, filepath.Join(target, dlls[0]), filepath.Join(target, dlls[1])} {
+		if info, err := os.Stat(p); err == nil {
+			_ = os.Chmod(p, info.Mode().Perm()|0o200)
+		}
+	}
+	// A source that is patched already gives the copy its originals back
+	// first, so that what the copy keeps is Proton's own.
+	if was, err := patched(filepath.Join(target, dlls[0])); err != nil {
+		return Install{}, err
+	} else if was && hasDLLs(filepath.Join(target, backupName)) {
+		if err := Restore(target); err != nil {
+			return Install{}, err
+		}
+	}
+	if err := Apply(srcDir, target); err != nil {
+		return Install{}, err
+	}
+	if err := os.Rename(tmp, dest); err != nil {
+		return Install{}, err
+	}
+	out2, ok := At(dest)
+	if !ok {
+		return Install{}, fmt.Errorf("コピーした Proton を確認できません: %s", dest)
+	}
+	return out2, nil
 }

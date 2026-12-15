@@ -3,9 +3,12 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -14,8 +17,10 @@ import (
 	"dfrmanager/options"
 	"dfrmanager/pkg/bridge"
 	"dfrmanager/pkg/dfrconfig"
+	"dfrmanager/pkg/dxvkembed"
 	"dfrmanager/pkg/gazeshm"
 	"dfrmanager/pkg/proton"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -43,7 +48,7 @@ type navEntry struct {
 
 var navMain = []navEntry{
 	{pageStatus, iconStatus, "ステータス"},
-	{pageInstall, iconDownload, "インストール"},
+	{pageInstall, iconDownload, "パッチ"},
 	{pageDFR, iconTune, "DFR 設定"},
 	{pageBridge, iconEye, "視線ブリッジ"},
 	{pageOverlay, iconHeadset, "オーバーレイ"},
@@ -70,6 +75,9 @@ const saveDelay = 400 * time.Millisecond
 type found struct {
 	proton.Install
 	status proton.Status
+	// patch is the id of the built-in patch whose DLLs the Proton holds,
+	// empty when it holds none of them.
+	patch string
 }
 
 // App is the window's state.
@@ -105,6 +113,13 @@ type App struct {
 	// archive of the patched DLLs is unpacked.
 	Find     func() []proton.Install
 	CacheDir string
+	// Patches lists the patches built into the manager, and Embedded
+	// unpacks the DLLs of one and reports their folder, or
+	// dxvkembed.ErrNone. Clone copies a Proton and patches the copy. All
+	// are the real ones unless a test sets others.
+	Patches  func() []dxvkembed.Patch
+	Embedded func(id, cacheDir string) (string, error)
+	Clone    func(in proton.Install, name, srcDir string) (proton.Install, error)
 	// StartBridge and StopBridge run the bridge with the settings.
 	StartBridge func() error
 	StopBridge  func()
@@ -114,9 +129,13 @@ type App struct {
 
 	// The Protons found, the folder of the patched DLLs to install, and
 	// why there is none.
-	protons  []found
-	srcDir   string
-	srcErr   string
+	protons []found
+	// patches is the built-in patches as listed, and patchDirs where the
+	// DLLs of each were unpacked, by id; one that could not be is missing.
+	patches   []dxvkembed.Patch
+	patchDirs map[string]string
+	// menus is the open state of each card's list of patches, by key.
+	menus    map[string]*bool
 	scanned  bool
 	scanning bool
 	// working is the Proton being installed to or restored, "" for none.
@@ -124,9 +143,12 @@ type App struct {
 
 	// Drafts of the settings that apply on a button, not as they are
 	// typed: a half-typed path must not be acted on.
-	dllSource, customProton string
-	bridgePath              string
-	configPath, gazePath    string
+	customProton         string
+	bridgePath           string
+	configPath, gazePath string
+	qvfrPath             string
+	// The size of one eye's image, as typed.
+	eyeWidth, eyeHeight string
 
 	// Sliders work in the units they show.
 	fullArea, midArea, frame, dotRadius, gainY float64
@@ -135,9 +157,15 @@ type App struct {
 	themeIdx                                   int
 	// panelWidth is the dashboard panel's width shown, in meters.
 	panelWidth float64
-	// sourceIdx is the gaze source shown as chosen, an index of sources.
-	sourceIdx int
-	frameOn   bool
+	// sourceIdx is the gaze source shown as chosen, an index of sources,
+	// and variantIdx the way of drawing, an index of variants.
+	sourceIdx  int
+	variantIdx int
+	// The quad views' sliders, in percent and pixels.
+	quadScale, quadFocus, quadFocusScale, quadFade float64
+	// lastQVFR is the settings those drafts were filled from.
+	lastQVFR qvfrconfig.Settings
+	frameOn  bool
 	// lastDFR is the settings the drafts were filled from: changed in VR,
 	// they are filled again.
 	lastDFR dfrconfig.Settings
@@ -147,7 +175,8 @@ type App struct {
 }
 
 func New(opt *options.Options, st *state.Store) *App {
-	a := &App{opt: opt, st: st, Find: proton.Find}
+	a := &App{opt: opt, st: st, Find: proton.Find, Patches: dxvkembed.List, Embedded: dxvkembed.Extract,
+		Clone: func(in proton.Install, name, srcDir string) (proton.Install, error) { return in.Clone(name, srcDir) }}
 	a.loadDrafts()
 	return a
 }
@@ -184,6 +213,52 @@ var themes = []string{options.ThemeSystem, options.ThemeLight, options.ThemeDark
 
 var sources = []string{options.SourceBridge, options.SourceSteamVR}
 
+var variants = []string{proton.VariantVRS, proton.VariantQVFR}
+
+// patchName is what the built-in patch with this id is called.
+func (a *App) patchName(id string) string {
+	for _, p := range a.patches {
+		if p.ID == id {
+			return p.Name
+		}
+	}
+	return id
+}
+
+// menu is the open state of the list of patches with this key.
+func (a *App) menu(key string) *bool {
+	if a.menus == nil {
+		a.menus = map[string]*bool{}
+	}
+	if a.menus[key] == nil {
+		a.menus[key] = new(bool)
+	}
+	return a.menus[key]
+}
+
+// quadReady says a Proton holds a patch that can draw in quad views, or that
+// none is patched yet, which the status says on its own.
+func (a *App) quadReady() bool {
+	patched := false
+	for _, p := range a.protons {
+		if p.status.Patched {
+			patched = true
+			if p.status.Variant == proton.VariantQVFR {
+				return true
+			}
+		}
+	}
+	return !patched
+}
+
+// variantLabel names a build of the patched DXVK.
+func variantLabel(v string) string {
+	if v == proton.VariantQVFR {
+		return "VRS + Quad View"
+	}
+	return "VRS"
+}
+
 func indexOf(list []string, v string) int {
 	for i, s := range list {
 		if s == v {
@@ -208,11 +283,23 @@ func (a *App) loadDFR() {
 	}
 }
 
+// loadQVFR fills the drafts of the quad views' settings.
+func (a *App) loadQVFR() {
+	q := a.opt.QVFR
+	a.lastQVFR = q
+	a.quadScale, a.quadFocus, a.quadFocusScale = q.Scale*100, q.Focus*100, q.FocusScale*100
+	a.quadFade = float64(q.Fade)
+	a.eyeWidth, a.eyeHeight = strconv.Itoa(q.EyeWidth), strconv.Itoa(q.EyeHeight)
+}
+
 // loadDrafts fills the drafts from the settings.
 func (a *App) loadDrafts() {
 	o := a.opt
 	a.loadDFR()
-	a.dllSource, a.bridgePath = o.DLLSource, o.Bridge.Path
+	a.loadQVFR()
+	a.bridgePath = o.Bridge.Path
+	a.qvfrPath = o.QVFRPath
+	a.variantIdx = indexOf(variants, o.Variant)
 	a.configPath, a.gazePath = o.ConfigPath, o.GazePath
 	a.fixation = o.Bridge.Distance
 	a.panelWidth = o.Overlay.Width
@@ -251,7 +338,7 @@ func (a *App) async(work func() func()) {
 // apply saves the settings and has everything follow them now.
 func (a *App) apply(c *ui.Context) {
 	a.saveAt = time.Time{}
-	a.lastDFR = a.opt.DFR
+	a.lastDFR, a.lastQVFR = a.opt.DFR, a.opt.QVFR
 	if err := a.opt.Apply(); err != nil {
 		a.toastError(c, "設定を適用できませんでした", err)
 	}
@@ -260,7 +347,7 @@ func (a *App) apply(c *ui.Context) {
 // applySoon has everything follow the settings now and writes them to disk
 // once the control rests: a slider being dragged changes every frame.
 func (a *App) applySoon(c *ui.Context) {
-	a.lastDFR = a.opt.DFR
+	a.lastDFR, a.lastQVFR = a.opt.DFR, a.opt.QVFR
 	if err := a.opt.Updated(); err != nil {
 		a.toastError(c, "設定を適用できませんでした", err)
 	}
@@ -275,16 +362,22 @@ func (a *App) toastOK(c *ui.Context, title string) {
 	mayu.ShowToast(c, mayu.ToastOptions{Title: title, Kind: mayu.ToastSuccess})
 }
 
-// scan looks the machine over: the patched DLLs to install, the Protons,
-// and what each holds. It reads every Proton's DXVK, so it runs aside.
+// scan looks the machine over: the patches built in, the Protons, and what
+// each holds. It reads every Proton's DXVK, so it runs aside.
 func (a *App) scan() {
 	if a.scanning {
 		return
 	}
 	a.scanning = true
-	source, cache, custom, find := a.opt.DLLSource, a.CacheDir, a.customProton, a.Find
+	cache, custom, find := a.CacheDir, a.customProton, a.Find
+	patches, unpack := a.Patches(), a.Embedded
 	a.async(func() func() {
-		src, err := proton.Source(source, cache)
+		dirs := map[string]string{}
+		for _, p := range patches {
+			if dir, err := unpack(p.ID, cache); err == nil {
+				dirs[p.ID] = dir
+			}
+		}
 		var list []found
 		seen := map[string]bool{}
 		installs := find()
@@ -297,17 +390,89 @@ func (a *App) scan() {
 				continue
 			}
 			seen[in.Target] = true
-			list = append(list, found{in, proton.Check(in.Target, src)})
+			f := found{Install: in, status: proton.Check(in.Target, "")}
+			if f.status.Patched {
+				// Which of the patches built in it holds, if any.
+				for _, p := range patches {
+					if dir := dirs[p.ID]; dir != "" && proton.Check(in.Target, dir).Current {
+						f.patch = p.ID
+						break
+					}
+				}
+			}
+			list = append(list, f)
 		}
 		return func() {
 			a.scanning, a.scanned = false, true
-			a.protons, a.srcDir, a.srcErr = list, src, ""
-			if err != nil {
-				a.srcErr = err.Error()
-				if os.IsNotExist(err) {
-					a.srcErr = "指定した場所がありません"
-				}
+			a.protons, a.patches, a.patchDirs = list, patches, dirs
+		}
+	})
+}
+
+// patch puts patched DLLs in the Proton, or in a copy of it when copy is
+// set, leaving the Proton as it is. source gives the folder of the DLLs:
+// unpacking an archive, asking for an administrator and copying a Proton
+// all take a while, so everything runs aside.
+func (a *App) patch(c *ui.Context, in proton.Install, copy bool, source func() (string, error)) {
+	if a.working != "" {
+		return
+	}
+	a.working = in.Target
+	name, clone := proton.CloneName(in.Name), a.Clone
+	a.async(func() func() {
+		src, err := source()
+		if err == nil && copy {
+			_, err = clone(in, name, src)
+		} else if err == nil {
+			err = in.Install(src)
+		}
+		return func() {
+			a.working = ""
+			switch {
+			case err != nil && copy:
+				a.toastError(c, in.Name+" をコピーできませんでした", err)
+			case err != nil:
+				a.toastError(c, in.Name+" を変更できませんでした", err)
+			case copy:
+				mayu.ShowToast(c, mayu.ToastOptions{Title: name + " を作りました",
+					Description: "Steam を再起動すると、互換ツールの一覧に出ます。", Kind: mayu.ToastSuccess, Close: true})
+			default:
+				a.toastOK(c, in.Name+" にパッチを当てました")
 			}
+			a.scan()
+		}
+	})
+}
+
+// patchFrom asks for a folder or .zip of patched DLLs and patches with it.
+func (a *App) patchFrom(c *ui.Context, in proton.Install, copy bool, kind PickKind) {
+	if a.picking || a.working != "" {
+		return
+	}
+	a.picking = true
+	current, cache := a.opt.DLLSource, a.CacheDir
+	ask := a.Pick
+	if ask == nil {
+		ask = a.systemPick
+	}
+	a.async(func() func() {
+		path, ok := ask(kind, current)
+		return func() {
+			a.picking = false
+			if !ok {
+				return
+			}
+			// Where choosing starts next time.
+			a.opt.DLLSource = path
+			a.apply(c)
+			a.patch(c, in, copy, func() (string, error) {
+				// Whichever patch it is: the DLLs say so themselves.
+				src, err := proton.Source(path, filepath.Join(cache, "manual"), "")
+				if os.IsNotExist(err) {
+					err = errors.New("指定した場所がありません")
+				}
+				return src, err
+			})
 		}
 	})
 }
@@ -345,9 +510,26 @@ func (a *App) patchedCount() int {
 	return n
 }
 
-// launchOptions is what the game's launch options should be.
+// ModeChanged takes the way of drawing as it was chosen elsewhere: the panel
+// in VR. It is the main thread's.
+func (a *App) ModeChanged() {
+	a.variantIdx = indexOf(variants, a.opt.Variant)
+	a.scan()
+}
+
+// launchOptions is what the game's launch options should be, for the way
+// chosen.
 func (a *App) launchOptions() string {
-	return dfrconfig.LaunchOptions(a.opt.DFR, a.opt.ConfigPath, a.opt.GazePath, gazeshm.DefaultPath)
+	o := a.opt
+	vrs := dfrconfig.LaunchOptions(o.DFR, o.ConfigPath, o.GazePath, gazeshm.DefaultPath)
+	if !o.QuadView() {
+		return vrs
+	}
+	// Both ways are turned on, and the files the game reads say which one
+	// draws: the way can then be changed as the game runs. The quad views
+	// have their cost with VRS chosen too, so they are not in its options.
+	const command = " %command%"
+	return strings.TrimSuffix(vrs, command) + " " + strings.Join(qvfrconfig.Env(o.QVFRPath), " ") + command
 }
 
 func (a *App) bridgeRunning() bool { return a.Bridge != nil && a.Bridge.Running() }
@@ -373,6 +555,9 @@ func (a *App) View(c *ui.Context) {
 	// The settings changed elsewhere: the panel in VR.
 	if a.opt.DFR != a.lastDFR {
 		a.loadDFR()
+	}
+	if a.opt.QVFR != a.lastQVFR {
+		a.loadQVFR()
 	}
 	if !a.saveAt.IsZero() {
 		if wait := time.Until(a.saveAt); wait <= 0 {

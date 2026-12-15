@@ -8,6 +8,8 @@ import (
 
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
+	"dfrmanager/pkg/proton"
+	"dfrmanager/pkg/qvfrconfig"
 )
 
 const (
@@ -65,8 +67,12 @@ const (
 
 type Config struct {
 	Appearance Appearance `json:"appearance"`
-	// DLLSource is the folder or .zip holding the patched d3d11.dll and
-	// dxgi.dll.
+	// Variant is the way the game is to draw, which is also the build of
+	// the patched DXVK it needs and what the launch options are made for:
+	// proton.VariantVRS or VariantQVFR.
+	Variant string `json:"variant"`
+	// DLLSource is the folder or .zip of patched DLLs last chosen by hand,
+	// where choosing another starts.
 	DLLSource string `json:"dll_source"`
 	// ConfigPath is the live settings file and GazePath the shared gaze
 	// file, as the host sees them.
@@ -77,6 +83,62 @@ type Config struct {
 	Bridge     Bridge             `json:"bridge"`
 	DFR        dfrconfig.Settings `json:"dfr"`
 	Overlay    Overlay            `json:"overlay"`
+	// QVFR is what the quad-view build follows, and QVFRPath its control
+	// file as the host sees it.
+	QVFR     qvfrconfig.Settings `json:"qvfr"`
+	QVFRPath string              `json:"qvfr_path"`
+	// QVFRAutoSize takes the size of the game's image for the quad views
+	// from SteamVR while it is up, in place of the one typed.
+	QVFRAutoSize bool `json:"qvfr_auto_size"`
+}
+
+// TakeEyeSize makes the size SteamVR gave for one eye that of the quad
+// views, where it is taken from SteamVR and is one they can have, and says
+// whether that changed anything.
+func (c *Config) TakeEyeSize(width, height int) bool {
+	if !c.QVFRAutoSize || width < 1 || height < 1 ||
+		width > qvfrconfig.EyeWidthMax || height > qvfrconfig.EyeHeightMax {
+		return false
+	}
+	if c.QVFR.EyeWidth == width && c.QVFR.EyeHeight == height {
+		return false
+	}
+	c.QVFR.EyeWidth, c.QVFR.EyeHeight = width, height
+	return true
+}
+
+// QuadView says the game is to draw in quad views.
+func (c *Config) QuadView() bool { return c.Variant == proton.VariantQVFR }
+
+// SetQuadView chooses the way the game is to draw.
+func (c *Config) SetQuadView(on bool) {
+	c.Variant = proton.VariantVRS
+	if on {
+		c.Variant = proton.VariantQVFR
+	}
+}
+
+// LiveDFR is what the VRS of the game is to follow now. A game started with
+// both ways on follows the one chosen: with quad views chosen, the areas
+// take in the whole image, which leaves every shading rate full, and nothing
+// is drawn over it.
+func (c *Config) LiveDFR() dfrconfig.Settings {
+	s := c.DFR
+	if c.QuadView() {
+		s.FullArea, s.MidArea = 100, 100
+		s.Frame, s.Dot, s.Idle = 0, false, false
+	}
+	return s
+}
+
+// LiveQVFR is what the quad views of the game are to follow now: off while
+// VRS is the way chosen.
+func (c *Config) LiveQVFR() qvfrconfig.Settings {
+	s := c.QVFR
+	if !c.QuadView() {
+		s.Enabled = false
+	}
+	return s
 }
 
 type HookFunc func(o *Options) error
@@ -93,12 +155,17 @@ func NewOptions(path string) *Options {
 		path: path,
 		Config: &Config{
 			Appearance: Appearance{DynamicColor: true, Theme: ThemeDark},
-			ConfigPath: dfrconfig.DefaultPath,
-			GazePath:   gazeshm.DefaultPath,
-			GazeSource: SourceBridge,
-			Bridge:     Bridge{Verbose: true},
-			DFR:        dfrconfig.New(),
-			Overlay:    NewOverlay(),
+			Variant:    proton.VariantVRS,
+			QVFR:       qvfrconfig.New(),
+			QVFRPath:   qvfrconfig.DefaultPath,
+			// SteamVR knows the size better than a number typed once.
+			QVFRAutoSize: true,
+			ConfigPath:   dfrconfig.DefaultPath,
+			GazePath:     gazeshm.DefaultPath,
+			GazeSource:   SourceBridge,
+			Bridge:       Bridge{Verbose: true},
+			DFR:          dfrconfig.New(),
+			Overlay:      NewOverlay(),
 		},
 	}
 }
@@ -130,6 +197,13 @@ func (o *Options) Load() error {
 	}
 	if o.GazeSource != SourceSteamVR {
 		o.GazeSource = SourceBridge
+	}
+	if o.Variant != proton.VariantQVFR {
+		o.Variant = proton.VariantVRS
+	}
+	o.QVFR.Normalize()
+	if o.QVFRPath == "" {
+		o.QVFRPath = qvfrconfig.DefaultPath
 	}
 	return nil
 }

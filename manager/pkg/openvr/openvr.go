@@ -351,6 +351,15 @@ func (s *Session) FoveationCenter() (left, right [2]float32, ok bool) {
 	return l.V, r.V, true
 }
 
+// RenderSize is the size SteamVR recommends for the image of one eye, in
+// pixels, with the resolution scale of its settings applied: what a game
+// that follows the recommendation draws into.
+func (s *Session) RenderSize() (width, height int) {
+	var w, h uint32
+	s.sys.GetRecommendedRenderTargetSize(&w, &h)
+	return int(w), int(h)
+}
+
 // PollEvent returns the next system event, if there is one.
 func (s *Session) PollEvent() (Event, bool) {
 	var ev vr.VREvent

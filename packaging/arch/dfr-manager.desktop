@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DFR Manager
+Comment=Install and tune gaze-driven VRS (DXVK) for VRChat, with a SteamVR dashboard panel
+Exec=dfr-manager
+Icon=dfr-manager
+Categories=Utility;Game;
+Terminal=false
+StartupWMClass=dfr-manager

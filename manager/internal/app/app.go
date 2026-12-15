@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"dfrmanager/internal/gui"
@@ -20,6 +21,7 @@ import (
 	"dfrmanager/pkg/bridge"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/gazeshm"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -166,6 +168,8 @@ func (a *App) ready() {
 	})
 
 	a.followConfig()
+	a.followQVFR()
+	a.followEyeSize()
 	a.bridge.Changed = a.bridgeChanged
 	go a.watchGaze()
 
@@ -173,6 +177,8 @@ func (a *App) ready() {
 	a.host.Icon = a.cfg.Icon
 	a.host.InputDir = filepath.Join(dataDir(os.UserCacheDir()), "input")
 	a.host.Change = a.changedInVR
+	a.host.ChangeQuad = a.changedQuadInVR
+	a.host.ChangeMode = a.changedModeInVR
 	go a.host.Run(a.ctx)
 
 	a.openMain()
@@ -243,10 +249,12 @@ func (a *App) followConfig() {
 		gaze  string
 	)
 	write := func(o *options.Options) error {
-		if o.ConfigPath == path && o.GazePath == gaze && o.DFR == wrote {
+		// With quad views chosen, VRS is told to leave the image alone.
+		live := o.LiveDFR()
+		if o.ConfigPath == path && o.GazePath == gaze && live == wrote {
 			return nil
 		}
-		err := dfrconfig.Write(o.ConfigPath, o.DFR)
+		err := dfrconfig.Write(o.ConfigPath, live)
 		if err == nil {
 			// DXVK does not watch the settings file: it reloads it when
 			// the settings revision in the gaze file moves.
@@ -258,13 +266,70 @@ func (a *App) followConfig() {
 		if err != nil {
 			msg = err.Error()
 		} else {
-			wrote, path, gaze = o.DFR, o.ConfigPath, o.GazePath
+			wrote, path, gaze = live, o.ConfigPath, o.GazePath
 		}
 		a.st.Update(func(s *state.Snapshot) { s.ConfigErr = msg })
 		return err
 	}
 	if err := write(a.opt); err != nil {
 		slog.Warn("設定ファイルを書き込めません", "path", a.opt.ConfigPath, "err", err)
+	}
+	a.opt.AddHook(write)
+}
+
+// followEyeSize takes the size of the game's image for the quad views from
+// SteamVR, as it connects and as the resolution is changed there, where the
+// settings say to. The window may be shut, so this is not the window's to do.
+func (a *App) followEyeSize() {
+	var seen atomic.Int64
+	a.st.Subscribe(func() {
+		// Called for every change of the state, gaze included, from the
+		// goroutine that made it: only a new size goes further.
+		s := a.st.Get()
+		size := int64(s.EyeWidth)<<32 | int64(s.EyeHeight)
+		if seen.Swap(size) == size || size == 0 {
+			return
+		}
+		mygo.RunOnMain(func() {
+			if !a.opt.TakeEyeSize(s.EyeWidth, s.EyeHeight) {
+				return
+			}
+			slog.Info("SteamVR から描画先の大きさを取り込みました", "width", s.EyeWidth, "height", s.EyeHeight)
+			if err := a.opt.Apply(); err != nil {
+				slog.Warn("設定を適用できません", "err", err)
+			}
+			a.ui.Invalidate()
+		})
+	})
+}
+
+// followQVFR writes the quad-view build's control file as the manager starts
+// and as the settings change. With VRS chosen it says the quad views are
+// off, so that a game started with both ways on follows the choice. DXVK
+// reads the file again every quarter second, so nothing has to tell it.
+func (a *App) followQVFR() {
+	var (
+		wrote qvfrconfig.Settings
+		path  string
+		gaze  string
+	)
+	write := func(o *options.Options) error {
+		live := o.LiveQVFR()
+		if o.QVFRPath == path && o.GazePath == gaze && live == wrote {
+			return nil
+		}
+		err := qvfrconfig.Write(o.QVFRPath, live, o.GazePath)
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		} else {
+			wrote, path, gaze = live, o.QVFRPath, o.GazePath
+		}
+		a.st.Update(func(s *state.Snapshot) { s.QVFRErr = msg })
+		return err
+	}
+	if err := write(a.opt); err != nil {
+		slog.Warn("Quad View の設定ファイルを書き込めません", "path", a.opt.QVFRPath, "err", err)
 	}
 	a.opt.AddHook(write)
 }
@@ -277,6 +342,38 @@ func (a *App) changedInVR(s dfrconfig.Settings) {
 		if err := a.opt.Apply(); err != nil {
 			slog.Warn("設定を適用できません", "err", err)
 		}
+		a.ui.Invalidate()
+	})
+}
+
+// changedQuadInVR takes the quad views' settings as the panel changed them.
+// What the panel does not show is the window's: the size of the game's image
+// may have been taken from SteamVR since the panel last read the settings.
+func (a *App) changedQuadInVR(s qvfrconfig.Settings) {
+	mygo.RunOnMain(func() {
+		q := &a.opt.QVFR
+		q.Enabled, q.Scale, q.Focus, q.FocusScale = s.Enabled, s.Scale, s.Focus, s.FocusScale
+		q.Fade, q.Outline, q.FixedGaze = s.Fade, s.Outline, s.FixedGaze
+		if err := a.opt.Apply(); err != nil {
+			slog.Warn("設定を適用できません", "err", err)
+		}
+		a.ui.Invalidate()
+	})
+}
+
+// changedModeInVR takes the way of drawing as the panel chose it. The files
+// the game reads follow, so a game started with both ways on changes over
+// as it runs.
+func (a *App) changedModeInVR(quad bool) {
+	mygo.RunOnMain(func() {
+		if a.opt.QuadView() == quad {
+			return
+		}
+		a.opt.SetQuadView(quad)
+		if err := a.opt.Apply(); err != nil {
+			slog.Warn("設定を適用できません", "err", err)
+		}
+		a.ui.ModeChanged()
 		a.ui.Invalidate()
 	})
 }

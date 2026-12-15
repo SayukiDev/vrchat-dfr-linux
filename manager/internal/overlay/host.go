@@ -16,6 +16,7 @@ import (
 	"dfrmanager/options"
 	"dfrmanager/pkg/dfrconfig"
 	"dfrmanager/pkg/openvr"
+	"dfrmanager/pkg/qvfrconfig"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -26,7 +27,10 @@ const (
 
 	frameInterval  = 11 * time.Millisecond
 	hiddenInterval = 100 * time.Millisecond
-	retryInterval  = 3 * time.Second
+	// sizeInterval is how often the size of an eye's image is asked of
+	// SteamVR.
+	sizeInterval  = time.Second
+	retryInterval = 3 * time.Second
 	// A session that lasted this long was a working one: a failure after
 	// it starts the waits between tries over.
 	settledAfter = time.Minute
@@ -42,8 +46,12 @@ type Host struct {
 	st *state.Store
 
 	// Change, if set, is called with the DFR settings as the panel changed
-	// them, from the overlay's goroutine.
-	Change func(dfrconfig.Settings)
+	// them, from the overlay's goroutine, and ChangeQuad likewise with
+	// those of the quad views, and ChangeMode with whether the quad views
+	// are the way to draw, as the panel chose.
+	Change     func(dfrconfig.Settings)
+	ChangeQuad func(qvfrconfig.Settings)
+	ChangeMode func(quad bool)
 	// Icon, if set before Run, is the PNG shown for the panel in the
 	// dashboard's bar.
 	Icon []byte
@@ -56,6 +64,13 @@ type Host struct {
 	// gaze is whether to write the gaze SteamVR has to gazePath.
 	gaze     bool
 	gazePath string
+	// size is whether the size of an eye's image is wanted of SteamVR,
+	// for the quad views.
+	size bool
+	// quad is the settings of the quad views, and quadOn whether those are
+	// the way the game draws: the panel then shows them.
+	quad   qvfrconfig.Settings
+	quadOn bool
 	// width is the panel's width in the dashboard, in meters.
 	width float32
 	dfr   dfrconfig.Settings
@@ -66,12 +81,16 @@ type Host struct {
 func NewHost(opt *options.Options, st *state.Store) *Host {
 	h := &Host{st: st, enabled: opt.Overlay.Enabled, dfr: opt.DFR,
 		gaze: opt.GazeSource == options.SourceSteamVR, gazePath: opt.GazePath,
+		size: opt.QuadView() && opt.QVFRAutoSize,
+		quad: opt.QVFR, quadOn: opt.QuadView(),
 		width: float32(opt.Overlay.Width)}
 	opt.AddHook(func(o *options.Options) error {
 		h.mu.Lock()
-		redraw := h.dfr != o.DFR
+		redraw := h.dfr != o.DFR || h.quad != o.QVFR || h.quadOn != o.QuadView()
+		h.quad, h.quadOn = o.QVFR, o.QuadView()
 		h.enabled, h.dfr = o.Overlay.Enabled, o.DFR
 		h.gaze, h.gazePath = o.GazeSource == options.SourceSteamVR, o.GazePath
+		h.size = o.QuadView() && o.QVFRAutoSize
 		h.width = float32(o.Overlay.Width)
 		h.mu.Unlock()
 		if redraw {
@@ -104,9 +123,16 @@ func (h *Host) panelWidth() float32 {
 	return h.width
 }
 
+// wantSize reports whether the size of an eye's image is wanted.
+func (h *Host) wantSize() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.size
+}
+
 func (h *Host) on() bool {
 	panel, gaze, _ := h.want()
-	return panel || gaze
+	return panel || gaze || h.wantSize()
 }
 
 // NewPanel makes the panel on the host's settings: the one shown in VR, or
@@ -128,6 +154,29 @@ func (h *Host) NewPanel() *Panel {
 			h.dirty.Store(true)
 			if h.Change != nil {
 				h.Change(s)
+			}
+		},
+		GetQuad: func() (qvfrconfig.Settings, bool) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.quad, h.quadOn
+		},
+		SetQuad: func(s qvfrconfig.Settings) {
+			h.mu.Lock()
+			h.quad = s
+			h.mu.Unlock()
+			h.dirty.Store(true)
+			if h.ChangeQuad != nil {
+				h.ChangeQuad(s)
+			}
+		},
+		SetMode: func(quad bool) {
+			h.mu.Lock()
+			h.quadOn = quad
+			h.mu.Unlock()
+			h.dirty.Store(true)
+			if h.ChangeMode != nil {
+				h.ChangeMode(quad)
 			}
 		},
 	}
@@ -279,6 +328,8 @@ func (h *Host) session(ctx context.Context) error {
 
 	h.setVR(state.VRConnected, nil)
 	defer h.setVR(state.VRSearching, nil)
+	// Without a session nothing is known of the size.
+	defer h.st.Update(func(s *state.Snapshot) { s.EyeWidth, s.EyeHeight = 0, 0 })
 	slog.Info("SteamVR に接続しました", "panel", withPanel)
 
 	var (
@@ -297,6 +348,9 @@ func (h *Host) session(ctx context.Context) error {
 		nextPanel = time.Now()
 		// width is the panel's width as SteamVR was last told.
 		width float32
+		// nextSize is when the size of an eye's image is next asked for:
+		// it changes with the resolution set in SteamVR, and seldom.
+		nextSize = time.Now()
 	)
 	defer func() {
 		if tex != nil {
@@ -307,7 +361,7 @@ func (h *Host) session(ctx context.Context) error {
 	for {
 		turn := time.Now()
 		panel, gaze, gazePath := h.want()
-		if !panel && !gaze {
+		if !panel && !gaze && !h.wantSize() {
 			h.setVR(state.VRDisabled, nil)
 			return nil
 		}
@@ -326,6 +380,12 @@ func (h *Host) session(ctx context.Context) error {
 		}
 
 		feed.turn(vr, gaze, gazePath, h.idle(), turn)
+
+		if !turn.Before(nextSize) {
+			nextSize = turn.Add(sizeInterval)
+			w, hh := vr.RenderSize()
+			h.st.Update(func(s *state.Snapshot) { s.EyeWidth, s.EyeHeight = w, hh })
+		}
 
 		next := turn.Add(hiddenInterval)
 		if gaze {

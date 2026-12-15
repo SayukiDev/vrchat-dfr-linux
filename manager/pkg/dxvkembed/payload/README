@@ -1,0 +1,5 @@
+The patched DXVK DLLs built into the manager go here, one folder a patch:
+<id>/d3d11.dll.gz, <id>/dxgi.dll.gz and <id>/name, the name the manager
+shows for it. The manager lists every folder that holds both DLLs.
+scripts/build-manager.sh puts them here; they are not kept in git.
+Without them the manager builds all the same and holds no DLLs.

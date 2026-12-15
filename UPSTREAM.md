@@ -93,6 +93,47 @@ The working DXVK build configuration was:
 
 The patch contains the parent blob hashes for the modified DXVK files.
 
+## DXVK, experimental quad-view build
+
+Repository: https://github.com/ReinaS-64892/dxvk (branch `qv-dfr`)
+
+`patches/dxvk-qvfr.patch` ports that branch at
+`2b7d9cdcd9cea2f8650ba8f0592753302c634a5d` (`DXVK_QVFR_COMMIT`). The branch
+stands on upstream DXVK `cf0a0d90f8965147741ad17dcd0b263817572ab3`
+(`DXVK_QVFR_BASE_COMMIT`), 25 commits past `DXVK_COMMIT`, and does not apply
+to the older revision; it is not built on the `dfr` branch either. The
+quad-view build is therefore made from that newer revision, with
+`patches/dxvk-gaze-vrs.patch` applied first (it applies there unchanged) and
+`patches/dxvk-qvfr.patch` over it. The second patch is made against the tree
+the first leaves and does not apply alone. The VRS build stays on
+`DXVK_COMMIT`.
+
+Both patches applying in that order to a clean checkout, the 64-bit Windows
+build, and the branch's 13 C++ unit tests (with ASan and UBSan) have been
+verified locally. Nothing of it has been run in a headset from this
+repository, and the gaze VRS has not been run on the newer revision.
+
+Changes made here that are not in the branch:
+
+- The build no longer writes the folder of its source tree into the DLL
+  (`QVFR_CONTROL_FILE` in `meson.build` and `buildenv.h.in`, and the include
+  paths added for it). The control file defaults to
+  `Z:\dev\shm\vrchat_qvfr_control`, and the default log folder beside the
+  control file is gone: `DXVK_LOG_PATH` decides, as in any DXVK.
+- The gaze VRS attachment is skipped while DXVK draws for the quad views
+  (`m_qvfrBusy`, or a pass on their atlas). The atlas of one eye is about
+  twice as wide as high with some settings, which the VRS patch takes for
+  the two eyes side by side.
+- `dxvk_context.cpp` includes both `dxvk_gaze_dot.h` and `dxvk_qvfr.h`, the
+  one line where the two changes meet.
+- `README.qvfr.md` and `tests/test_qvfr_control.py` are left out: both need
+  scripts kept outside the branch. [docs/qvfr.md](docs/qvfr.md) says what
+  the first did, for this repository.
+
+The patch is regenerated from a checkout of `DXVK_QVFR_BASE_COMMIT` with the
+gaze patch committed and the quad-view changes on top, by
+`git add -N src tests tools` followed by `git diff HEAD`.
+
 ## DFR Manager
 
 `manager/` is a Go module of its own. Its dependencies are pinned in

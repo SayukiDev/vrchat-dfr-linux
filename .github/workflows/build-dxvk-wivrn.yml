@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       dxvk_ref:
-        description: 'DXVK base commit/tag (patch target). Empty: DXVK_COMMIT from versions.env'
+        description: 'DXVK base commit/tag of the VRS build (patch target). Empty: DXVK_COMMIT from versions.env'
         required: false
         default: ''
         type: string
@@ -24,10 +24,21 @@ on:
 
 jobs:
   dxvk:
-    name: Build DXVK (Windows DLLs)
+    name: Build DXVK (${{ matrix.variant }}, Windows DLLs)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # qvfr is the experimental quad-view build: the same gaze patch and
+        # patches/dxvk-qvfr.patch over it, on the newer DXVK revision it needs.
+        include:
+          - variant: vrs
+            artifact: dxvk-gaze-vrs
+          - variant: qvfr
+            artifact: dxvk-gaze-vrs-qvfr
     outputs:
-      ref: ${{ steps.ref.outputs.dxvk }}
+      ref_vrs: ${{ steps.ref.outputs.dxvk_vrs }}
+      ref_qvfr: ${{ steps.ref.outputs.dxvk_qvfr }}
     steps:
       - uses: actions/checkout@v4
 
@@ -42,10 +53,22 @@ jobs:
         id: ref
         env:
           DXVK_REF: ${{ inputs.dxvk_ref }}
+          VARIANT: ${{ matrix.variant }}
         run: |
-          # The revision the patch is maintained against, unless one is given.
+          # The revision the patches are maintained against. Another one can
+          # be given for the VRS build; the quad-view patch needs its own.
           source versions.env
-          echo "dxvk=${DXVK_REF:-$DXVK_COMMIT}" >> "$GITHUB_OUTPUT"
+          vrs="${DXVK_REF:-$DXVK_COMMIT}"
+          qvfr="$DXVK_QVFR_BASE_COMMIT"
+          # Both are written by each build, so the job's outputs do not
+          # depend on which of the two finishes last.
+          echo "dxvk_vrs=$vrs" >> "$GITHUB_OUTPUT"
+          echo "dxvk_qvfr=$qvfr" >> "$GITHUB_OUTPUT"
+          if [[ "$VARIANT" == qvfr ]]; then
+            echo "dxvk=$qvfr" >> "$GITHUB_OUTPUT"
+          else
+            echo "dxvk=$vrs" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Clone DXVK
         env:
@@ -55,10 +78,16 @@ jobs:
           git clone --recursive "$DXVK_REPO" dxvk
           git -C dxvk checkout --recurse-submodules "$DXVK_REF"
 
-      - name: Apply DXVK patch
+      - name: Apply DXVK patches
+        env:
+          DXVK_VARIANT: ${{ matrix.variant }}
+        run: bash scripts/apply-dxvk.sh "$GITHUB_WORKSPACE/dxvk"
+
+      - name: Check that the build names no build folder
+        if: matrix.variant == 'qvfr'
         run: |
-          git -C dxvk apply --check "$GITHUB_WORKSPACE/patches/dxvk-gaze-vrs.patch"
-          git -C dxvk apply        "$GITHUB_WORKSPACE/patches/dxvk-gaze-vrs.patch"
+          # The upstream branch put the path of its source tree in the DLL.
+          ! grep -n 'QVFR_CONTROL_FILE' dxvk/meson.build dxvk/buildenv.h.in
 
       - name: Configure
         run: |
@@ -80,7 +109,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dxvk-gaze-vrs
+          name: ${{ matrix.artifact }}
           path: dist-dxvk/
 
   gaze:
@@ -103,10 +132,9 @@ jobs:
 
   manager:
     name: Build and test DFR Manager
+    # The patched DLLs of both builds are built into the manager.
+    needs: dxvk
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: manager
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -114,28 +142,91 @@ jobs:
           go-version-file: manager/go.mod
           cache-dependency-path: manager/go.sum
       - name: Test
+        working-directory: manager
         run: go test ./...
-      - name: Build
-        env:
-          # No cgo: the binary runs on any x86-64 Linux, whatever its libc.
-          CGO_ENABLED: '0'
+      - name: Install the tool that strips the DLLs
         run: |
-          mkdir -p ../dist/manager
-          go build -trimpath -ldflags "-s -w" -o ../dist/manager/dfr-manager .
-          cp README.md ../dist/manager/
+          sudo apt-get update
+          sudo apt-get install -y binutils-mingw-w64-x86-64
+      - name: Download DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs
+          path: dist/dxvk
+      - name: Download quad-view DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs-qvfr
+          path: dist/dxvk-qvfr
+      - name: Build with the DLLs built in
+        run: |
+          bash scripts/build-manager.sh 2> >(tee build-manager.err >&2)
+          # A release whose manager holds no patch is not what is promised.
+          ! grep -q '^warning:' build-manager.err
       - uses: actions/upload-artifact@v4
         with:
           name: dfr-manager-linux-x86_64
           path: dist/manager/
 
+  arch:
+    name: Build the Arch Linux package of DFR Manager
+    # The same manager, with the DLLs of both builds built in.
+    needs: dxvk
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The depends and makedepends of packaging/arch/PKGBUILD: the user
+      # makepkg runs as cannot install them.
+      - name: Install dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            go mingw-w64-binutils gtk3 libayatana-appindicator libglvnd libx11
+      - uses: actions/checkout@v4
+      - name: Download DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs
+          path: dist/dxvk
+      - name: Download quad-view DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs-qvfr
+          path: dist/dxvk-qvfr
+      - name: Build package
+        env:
+          # A release's tag, or nothing: the version the PKGBUILD holds stays.
+          VERSION: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$VERSION" ]]; then
+            # No hyphens in a pkgver: v1.0-gaze-vrs is 1.0_gaze_vrs.
+            pkgver="${VERSION#v}"
+            pkgver="${pkgver//-/_}"
+            sed -i "s/^pkgver=.*/pkgver=${pkgver}/" packaging/arch/PKGBUILD
+          fi
+          # makepkg does not run as root.
+          useradd -m builder
+          chown -R builder: .
+          cd packaging/arch
+          runuser -u builder -- makepkg --noconfirm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfr-manager-arch
+          path: packaging/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
   release:
     name: Publish release
-    needs: [dxvk, gaze, manager]
+    needs: [dxvk, gaze, manager, arch]
     if: |
       always()
       && needs.dxvk.result == 'success'
       && needs.gaze.result == 'success'
       && needs.manager.result == 'success'
+      && needs.arch.result == 'success'
       && (github.event_name == 'push' || inputs.release_tag != '')
     runs-on: ubuntu-latest
     permissions:
@@ -150,6 +241,12 @@ jobs:
           name: dxvk-gaze-vrs
           path: release/dxvk-gaze-vrs
 
+      - name: Download quad-view DXVK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dxvk-gaze-vrs-qvfr
+          path: release/dxvk-gaze-vrs-qvfr
+
       - name: Download gaze bridge artifact
         uses: actions/download-artifact@v4
         with:
@@ -162,10 +259,17 @@ jobs:
           name: dfr-manager-linux-x86_64
           path: release/dfr-manager
 
+      - name: Download Arch package artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dfr-manager-arch
+          path: release
+
       - name: Package
         run: |
           cd release
           zip -r dxvk-gaze-vrs.zip dxvk-gaze-vrs
+          zip -r dxvk-gaze-vrs-qvfr.zip dxvk-gaze-vrs-qvfr
           # Artifacts do not keep the executable bit.
           chmod +x openxr-gaze-bridge/openxr-gaze-bridge dfr-manager/dfr-manager
           zip -r openxr-gaze-bridge-linux-x86_64.zip openxr-gaze-bridge
@@ -181,13 +285,16 @@ jobs:
           body: |
             Experimental gaze-driven VRS build.
 
-            - DXVK base: `${{ needs.dxvk.outputs.ref }}`
+            - DXVK base: `${{ needs.dxvk.outputs.ref_vrs }}`
+            - `dxvk-gaze-vrs-qvfr.zip` is an experimental build that can also draw in quad views (DXVK base `${{ needs.dxvk.outputs.ref_qvfr }}`). It may be slower than the VRS build; use `dxvk-gaze-vrs.zip` unless you want to try it.
             - Gaze: native Linux OpenXR headless bridge (no WiVRn export patch required)
-            - DFR Manager: GUI to install the DLLs, run the bridge and change the settings while the game runs (AGPL-3.0-only)
+            - DFR Manager: GUI to patch a Proton, run the bridge and change the settings while the game runs (AGPL-3.0-only). Both DXVK builds are built into it, so the zips above are only needed to patch by hand. `dfr-manager-*.pkg.tar.zst` is the same manager as an Arch Linux package (`sudo pacman -U`).
 
             See README for install and VRChat launch configuration.
           files: |
             release/dxvk-gaze-vrs.zip
+            release/dxvk-gaze-vrs-qvfr.zip
             release/openxr-gaze-bridge-linux-x86_64.zip
             release/dfr-manager-linux-x86_64.zip
+            release/*.pkg.tar.zst
           fail_on_unmatched_files: false
